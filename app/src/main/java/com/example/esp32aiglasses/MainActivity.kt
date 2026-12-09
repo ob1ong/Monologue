@@ -140,7 +140,6 @@ fun AppScreen() {
     val cameraDimensions = listOf("320 × 240", "640 × 480", "800 × 600", "1024 × 768", "1280 × 1024", "1600 × 1200")
     var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", "QVGA")?.takeIf { it in cameraResolutions } ?: "QVGA") }
     var cameraQuality by remember { mutableStateOf(prefs.getInt("camera_quality", 10).coerceIn(10, 40)) }
-    var captureOnce by remember { mutableStateOf(prefs.getBoolean("capture_once", false)) }
     var batteryCapacity by remember { mutableStateOf(prefs.getInt("battery_capacity", 3000).coerceIn(500, 10000)) }
     var cameraMenuOpen by remember { mutableStateOf(false) }
     var imageMirror by remember { mutableStateOf(prefs.getBoolean("image_mirror", true)) }
@@ -209,11 +208,7 @@ fun AppScreen() {
 
         Text("Customisation", style = MaterialTheme.typography.titleMedium)
         Text("Stop the session to change these settings.", style = MaterialTheme.typography.bodySmall)
-        ToggleSetting("Capture once", captureOnce, !running) {
-            captureOnce = it; prefs.edit().putBoolean("capture_once", it).apply()
-        }
-        Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
-        IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running && !captureOnce) {
+        IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running) {
             captureInterval = it; prefs.edit().putInt("interval", it).apply()
         }
         IntegerSetting("Response length (target words)", responseWords, 10, 100, 5, !running) {
@@ -273,19 +268,19 @@ fun AppScreen() {
                 })
             }
         }
-        IntegerSetting("Camera JPEG quality (lower = better)", cameraQuality, 10, 40, 1, !running) {
+        IntegerSetting("Camera JPEG compression", cameraQuality, 10, 40, 1, !running) {
             cameraQuality = it; prefs.edit().putInt("camera_quality", it).apply()
         }
+        Text("10 = higher image quality, larger files; 40 = lower image quality, smaller files and potentially longer battery life.", style = MaterialTheme.typography.bodySmall)
         Text("Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
         Text("Battery estimate from full charge", style = MaterialTheme.typography.titleMedium)
         IntegerSetting("Battery capacity (mAh)", batteryCapacity, 500, 10000, 250, !running) {
             batteryCapacity = it; prefs.edit().putInt("battery_capacity", it).apply()
         }
         val estimate = estimateBatteryRuntime(batteryCapacity, cameraResolution, cameraQuality,
-            captureInterval, responseWords, speechSpeed, maxAhead, captureOnce)
+            captureInterval, responseWords, speechSpeed, maxAhead, false)
         Text(String.format(Locale.US, "Estimated glasses runtime: %.1f–%.1f hours", estimate.first, estimate.second))
-        Text(if (captureOnce) "After one response, estimate assumes glasses remain connected and awake."
-            else "Based on resolution, JPEG quality, interval and speech settings.", style = MaterialTheme.typography.bodySmall)
+        Text("Continuous mode estimate. Capture once leaves the glasses connected and awake.", style = MaterialTheme.typography.bodySmall)
         Text("Illustrative model, not measured battery level. Actual runtime depends on Wi-Fi, camera, battery health and processing delays; phone battery excluded.", style = MaterialTheme.typography.bodySmall)
         ToggleSetting("Mirror image horizontally", imageMirror, !running) {
             imageMirror = it
@@ -306,7 +301,7 @@ fun AppScreen() {
             captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
             speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
             onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
-            cameraResolution = "QVGA"; cameraQuality = 10; captureOnce = false; batteryCapacity = 3000
+            cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000
             prefs.edit().clear().apply()
         }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) { Text("Reset customisation") }
 
@@ -449,33 +444,46 @@ fun AppScreen() {
             Text("Sleep Glasses")
         }
 
+        fun startSession(captureOnce: Boolean) {
+            if (running || connectionBusy) return
+            if (apiKey.isBlank()) {
+                status = "Enter API key first"
+                return
+            }
+            if (captureUrl.isBlank()) {
+                status = "No capture URL yet"
+                return
+            }
+            try {
+                MonologueService.start(context, SessionConfig(
+                    apiKey.trim(), captureUrl, prompt, captureInterval,
+                    responseWords, maxAhead, speechSpeed, speechPitch,
+                    memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce
+                ))
+                status = "Session requested"
+            } catch (e: Exception) {
+                status = "Start failed: ${e.message}"
+            }
+        }
+
         Button(
-            onClick = {
-                if (running || connectionBusy) return@Button
-                if (apiKey.isBlank()) {
-                    status = "Enter API key first"
-                    return@Button
-                }
-                if (captureUrl.isBlank()) {
-                    status = "No capture URL yet"
-                    return@Button
-                }
-                try {
-                    MonologueService.start(context, SessionConfig(
-                        apiKey.trim(), captureUrl, prompt, captureInterval,
-                        responseWords, maxAhead, speechSpeed, speechPitch,
-                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce
-                    ))
-                    status = "Session requested"
-                } catch (e: Exception) {
-                    status = "Start failed: ${e.message}"
-                }
-            },
+            onClick = { startSession(true) },
+            enabled = !running && !connectionBusy,
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {
-            Text(if (captureOnce) "Capture once" else "Start")
+            Text("Capture once")
         }
+
+        Button(
+            onClick = { startSession(false) },
+            enabled = !running && !connectionBusy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = whiteButtonColors()
+        ) {
+            Text("Start")
+        }
+        Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
 
         Button(
             onClick = {
