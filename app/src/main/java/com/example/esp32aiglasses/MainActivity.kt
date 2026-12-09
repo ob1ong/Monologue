@@ -474,6 +474,7 @@ fun AppScreen() {
         ) {
             Text("Capture once")
         }
+        Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
 
         Button(
             onClick = { startSession(false) },
@@ -483,7 +484,6 @@ fun AppScreen() {
         ) {
             Text("Start")
         }
-        Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
 
         Button(
             onClick = {
