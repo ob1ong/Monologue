@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -150,6 +151,7 @@ fun AppScreen() {
     var imageMirror by remember { mutableStateOf(prefs.getBoolean("image_mirror", true)) }
     var status by remember { mutableStateOf("Not connected") }
     var connectionBusy by remember { mutableStateOf(false) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
     val running by MonologueService.running
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
@@ -350,7 +352,7 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    scope.launch {
+                    scanJob = scope.launch {
                         try {
                             connectionBusy = true
                             captureUrl = ""
@@ -363,7 +365,10 @@ fun AppScreen() {
                             status = "Connected to ESP32"
                         } catch (e: Exception) {
                             bleManager.disconnect()
-                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) {
+                                status = "Scan cancelled"
+                                throw e
+                            }
                             status = "Connect failed: ${e.message}"
                         } finally { connectionBusy = false }
                     }
@@ -507,8 +512,13 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    MonologueService.stop(context)
-                    status = "Stopped"
+                    if (scanJob?.isActive == true) {
+                        scanJob?.cancel()
+                        status = "Scan cancelled"
+                    } else {
+                        MonologueService.stop(context)
+                        status = "Stopped"
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = whiteButtonColors()
