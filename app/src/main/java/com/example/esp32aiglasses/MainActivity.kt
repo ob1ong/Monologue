@@ -44,6 +44,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.util.Locale
@@ -134,8 +136,16 @@ fun AppScreen() {
     var voiceMenuOpen by remember { mutableStateOf(false) }
     var rotationMenuOpen by remember { mutableStateOf(false) }
     var imageRotation by remember { mutableStateOf(prefs.getInt("image_rotation", 90)) }
+    val cameraResolutions = listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
+    val cameraDimensions = listOf("320 × 240", "640 × 480", "800 × 600", "1024 × 768", "1280 × 1024", "1600 × 1200")
+    var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", "QVGA")?.takeIf { it in cameraResolutions } ?: "QVGA") }
+    var cameraQuality by remember { mutableStateOf(prefs.getInt("camera_quality", 10).coerceIn(10, 40)) }
+    var captureOnce by remember { mutableStateOf(prefs.getBoolean("capture_once", false)) }
+    var batteryCapacity by remember { mutableStateOf(prefs.getInt("battery_capacity", 3000).coerceIn(500, 10000)) }
+    var cameraMenuOpen by remember { mutableStateOf(false) }
     var imageMirror by remember { mutableStateOf(prefs.getBoolean("image_mirror", true)) }
     var status by remember { mutableStateOf("Not connected") }
+    var connectionBusy by remember { mutableStateOf(false) }
     val running by MonologueService.running
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
@@ -199,7 +209,11 @@ fun AppScreen() {
 
         Text("Customisation", style = MaterialTheme.typography.titleMedium)
         Text("Stop the session to change these settings.", style = MaterialTheme.typography.bodySmall)
-        IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running) {
+        ToggleSetting("Capture once", captureOnce, !running) {
+            captureOnce = it; prefs.edit().putBoolean("capture_once", it).apply()
+        }
+        Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
+        IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running && !captureOnce) {
             captureInterval = it; prefs.edit().putInt("interval", it).apply()
         }
         IntegerSetting("Response length (target words)", responseWords, 10, 100, 5, !running) {
@@ -245,6 +259,34 @@ fun AppScreen() {
                 )
             }
         }
+        Text("Camera resolution")
+        Button(onClick = { cameraMenuOpen = true }, enabled = !running,
+            modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) {
+            Text("$cameraResolution — ${cameraDimensions[cameraResolutions.indexOf(cameraResolution)]}")
+        }
+        DropdownMenu(expanded = cameraMenuOpen, onDismissRequest = { cameraMenuOpen = false }) {
+            cameraResolutions.forEachIndexed { index, resolution ->
+                DropdownMenuItem(text = { Text("$resolution — ${cameraDimensions[index]}") }, onClick = {
+                    cameraResolution = resolution
+                    prefs.edit().putString("camera_resolution", resolution).apply()
+                    cameraMenuOpen = false
+                })
+            }
+        }
+        IntegerSetting("Camera JPEG quality (lower = better)", cameraQuality, 10, 40, 1, !running) {
+            cameraQuality = it; prefs.edit().putInt("camera_quality", it).apply()
+        }
+        Text("Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
+        Text("Battery estimate from full charge", style = MaterialTheme.typography.titleMedium)
+        IntegerSetting("Battery capacity (mAh)", batteryCapacity, 500, 10000, 250, !running) {
+            batteryCapacity = it; prefs.edit().putInt("battery_capacity", it).apply()
+        }
+        val estimate = estimateBatteryRuntime(batteryCapacity, cameraResolution, cameraQuality,
+            captureInterval, responseWords, speechSpeed, maxAhead, captureOnce)
+        Text(String.format(Locale.US, "Estimated glasses runtime: %.1f–%.1f hours", estimate.first, estimate.second))
+        Text(if (captureOnce) "After one response, estimate assumes glasses remain connected and awake."
+            else "Based on resolution, JPEG quality, interval and speech settings.", style = MaterialTheme.typography.bodySmall)
+        Text("Illustrative model, not measured battery level. Actual runtime depends on Wi-Fi, camera, battery health and processing delays; phone battery excluded.", style = MaterialTheme.typography.bodySmall)
         ToggleSetting("Mirror image horizontally", imageMirror, !running) {
             imageMirror = it
             prefs.edit().putBoolean("image_mirror", it).apply()
@@ -264,6 +306,7 @@ fun AppScreen() {
             captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
             speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
             onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
+            cameraResolution = "QVGA"; cameraQuality = 10; captureOnce = false; batteryCapacity = 3000
             prefs.edit().clear().apply()
         }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) { Text("Reset customisation") }
 
@@ -284,6 +327,8 @@ fun AppScreen() {
             onClick = {
                 scope.launch {
                     try {
+                        connectionBusy = true
+                        captureUrl = ""
                         status = "Scanning..."
                         withTimeout(15_000L) {
                             bleManager.scanAndConnect("ESP32-Glasses")
@@ -292,11 +337,13 @@ fun AppScreen() {
                         bleManager.clearStatusMessages()
                         status = "Connected to ESP32"
                     } catch (e: Exception) {
+                        bleManager.disconnect()
+                        if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                         status = "Connect failed: ${e.message}"
-                    }
+                    } finally { connectionBusy = false }
                 }
             },
-            enabled = !running,
+            enabled = !running && !connectionBusy,
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {
@@ -312,6 +359,8 @@ fun AppScreen() {
                             return@launch
                         }
 
+                        connectionBusy = true
+                        captureUrl = ""
                         bleManager.clearStatusMessages()
                         delay(300)
 
@@ -321,30 +370,29 @@ fun AppScreen() {
                         var finalUrl: String? = null
                         var gotFailure = false
 
-                        repeat(25) {
-                            val reply = try {
-                                withTimeout(1500L) {
-                                    bleManager.waitForStatusMessage()
-                                }
-                            } catch (_: Exception) {
-                                bleManager.readStatusValue()
-                            }
+                        for (attempt in 0 until 25) {
+                            val reply = withTimeoutOrNull(1500L) {
+                                bleManager.waitForStatusMessage()
+                            } ?: bleManager.readStatusValue()
 
                             status = "ESP32: $reply"
 
                             if (reply.startsWith("WIFI_CONNECTED:")) {
                                 finalUrl = reply.removePrefix("WIFI_CONNECTED:").trim()
-                                return@repeat
+                                break
                             }
 
                             if (reply.startsWith("WIFI_IP:")) {
                                 val ip = reply.removePrefix("WIFI_IP:").trim()
-                                finalUrl = "http://$ip/capture"
+                                if (ip.isNotBlank()) {
+                                    finalUrl = "http://$ip/capture"
+                                    break
+                                }
                             }
 
                             if (reply == "WIFI_FAILED") {
                                 gotFailure = true
-                                return@repeat
+                                break
                             }
                         }
 
@@ -357,11 +405,12 @@ fun AppScreen() {
                             status = "Wi-Fi setup timed out"
                         }
                     } catch (e: Exception) {
+                        if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                         status = "Wi-Fi setup failed: ${e.message}"
-                    }
+                    } finally { connectionBusy = false }
                 }
             },
-            enabled = !running,
+            enabled = !running && !connectionBusy,
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {
@@ -372,15 +421,28 @@ fun AppScreen() {
             onClick = {
                 scope.launch {
                     try {
+                        connectionBusy = true
                         bleManager.clearStatusMessages()
                         MonologueService.stop(context)
                         bleManager.sendCommand("SLEEP")
-                        status = "Sleep command sent"
+                        captureUrl = ""
+                        val ack = withTimeoutOrNull(4000L) {
+                            var reply = bleManager.waitForStatusMessage()
+                            while (reply != "SLEEPING" && reply != "SLEEP_FAILED") {
+                                reply = bleManager.waitForStatusMessage()
+                            }
+                            reply
+                        }
+                        status = if (ack == "SLEEPING") "Sleep acknowledged; press BOOT to wake"
+                            else "Sleep not confirmed; check glasses"
+                        bleManager.disconnect()
                     } catch (e: Exception) {
+                        if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                         status = "Sleep failed: ${e.message}"
-                    }
+                    } finally { connectionBusy = false }
                 }
             },
+            enabled = !connectionBusy,
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {
@@ -389,7 +451,7 @@ fun AppScreen() {
 
         Button(
             onClick = {
-                if (running) return@Button
+                if (running || connectionBusy) return@Button
                 if (apiKey.isBlank()) {
                     status = "Enter API key first"
                     return@Button
@@ -402,7 +464,7 @@ fun AppScreen() {
                     MonologueService.start(context, SessionConfig(
                         apiKey.trim(), captureUrl, prompt, captureInterval,
                         responseWords, maxAhead, speechSpeed, speechPitch,
-                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror
+                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce
                     ))
                     status = "Session requested"
                 } catch (e: Exception) {
@@ -412,7 +474,7 @@ fun AppScreen() {
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {
-            Text("Start")
+            Text(if (captureOnce) "Capture once" else "Start")
         }
 
         Button(
@@ -433,6 +495,7 @@ fun AppScreen() {
                 captureUrl = ""
                 status = "Disconnected"
             },
+            enabled = !connectionBusy,
             modifier = Modifier.fillMaxWidth(),
             colors = whiteButtonColors()
         ) {

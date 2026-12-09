@@ -33,7 +33,8 @@ internal data class SessionConfig(
     val apiKey: String, val captureUrl: String, val prompt: String,
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
     val speechSpeed: Float, val speechPitch: Float, val memoryCount: Int,
-    val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true
+    val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
+    val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false
 )
 
 class MonologueService : Service() {
@@ -153,44 +154,69 @@ class MonologueService : Service() {
         try {
             if (!ttsSpeaker.awaitReady()) error("TTS failed to initialize")
             ttsSpeaker.configure(c.speechSpeed, c.speechPitch, c.voiceName)
+            status.value = "Applying camera settings..."
+            withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality) }
             val history = ArrayDeque<String>()
             var previousScene: IntArray? = null
+            var failures = 0
             while (currentCoroutineContext().isActive) {
                 status.value = "Waiting for speech backlog..."
                 ttsSpeaker.waitForSlot(c.maxAhead)
                 currentCoroutineContext().ensureActive()
-                status.value = "Fetching image..."
-                val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl) }
-                val processed = withContext(Dispatchers.Default) { transformCameraImage(imageBytes, c.imageRotation, c.imageMirror) }
-                if (c.onlyChanged || c.discardOutdated) {
-                    val scene = withContext(Dispatchers.Default) { sceneSignature(processed) }
-                    val prior = previousScene
-                    val changed = prior == null || sceneDifference(prior, scene) >= 20.0
-                    if (c.onlyChanged && !changed) {
-                        status.value = "Scene unchanged"
-                        delay(c.captureInterval * 1000L)
-                        continue
+                try {
+                    status.value = "Fetching image..."
+                    val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl) }
+                    val processed = withContext(Dispatchers.Default) { transformCameraImage(imageBytes, c.imageRotation, c.imageMirror) }
+                    if (c.onlyChanged || c.discardOutdated) {
+                        val scene = withContext(Dispatchers.Default) { sceneSignature(processed) }
+                        val prior = previousScene
+                        val changed = prior == null || sceneDifference(prior, scene) >= 20.0
+                        if (c.onlyChanged && !changed) {
+                            status.value = "Scene unchanged"
+                            delay(c.captureInterval * 1000L)
+                            continue
+                        }
+                        if (c.discardOutdated && prior != null && changed) {
+                            ttsSpeaker.stopSpeaking()
+                            history.clear()
+                        }
+                        // Commit the scene only after successful analysis.
                     }
-                    if (c.discardOutdated && prior != null && changed) {
-                        ttsSpeaker.stopSpeaking()
-                        history.clear()
+                    status.value = "Analyzing image..."
+                    val instruction = buildAnalysisPrompt(c.prompt, c.responseWords, history.toList())
+                    val text = withContext(Dispatchers.IO) {
+                        client.analyzeImage(c.apiKey, instruction, processed, c.responseWords)
                     }
-                    previousScene = scene
+                    currentCoroutineContext().ensureActive()
+                    if (c.onlyChanged || c.discardOutdated) {
+                        previousScene = withContext(Dispatchers.Default) { sceneSignature(processed) }
+                    }
+                    failures = 0
+                    lastResponse.value = text
+                    if (c.memoryCount > 0) {
+                        history.addLast(text)
+                        while (history.size > c.memoryCount) history.removeFirst()
+                    }
+                    status.value = "Speaking..."
+                    ttsSpeaker.speakQueued(text)
+                    if (c.captureOnce) {
+                        // Do not tear down the foreground service before speech finishes.
+                        if (!ttsSpeaker.awaitSpeechFinished()) error("Speech completion timed out")
+                        status.value = "Capture complete"
+                        stopSelf()
+                        return
+                    }
+                    delay(c.captureInterval * 1000L)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (c.captureOnce) throw e
+                    if (e is OpenAiHttpException && e.code != 408 && e.code != 429 && e.code !in 500..599) throw e
+                    failures++
+                    if (failures >= 5) throw e
+                    status.value = "Temporary failure; retry $failures of 4"
+                    delay((2000L shl (failures - 1)).coerceAtMost(30000L))
                 }
-                status.value = "Analyzing image..."
-                val instruction = buildAnalysisPrompt(c.prompt, c.responseWords, history.toList())
-                val text = withContext(Dispatchers.IO) {
-                    client.analyzeImage(c.apiKey, instruction, processed, c.responseWords)
-                }
-                currentCoroutineContext().ensureActive()
-                lastResponse.value = text
-                if (c.memoryCount > 0) {
-                    history.addLast(text)
-                    while (history.size > c.memoryCount) history.removeFirst()
-                }
-                status.value = "Speaking..."
-                ttsSpeaker.speakQueued(text)
-                delay(c.captureInterval * 1000L)
             }
         } catch (e: CancellationException) {
             throw e
@@ -210,10 +236,35 @@ class MonologueService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         currentSpeech.value = ""
         running.value = false
-        if (!status.value.startsWith("Loop failed") && !status.value.startsWith("Service failed")) {
+        if (!status.value.startsWith("Loop failed") && !status.value.startsWith("Service failed") && status.value != "Capture complete") {
             status.value = "Stopped"
         }
         super.onDestroy()
+    }
+}
+
+private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int) {
+    require(resolution in setOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA"))
+    require(quality in 10..40)
+    val capture = URL(captureUrl)
+    val endpoint = URL(capture.protocol, capture.host, 82, "/camera-quality?resolution=$resolution&quality=$quality")
+    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 5000
+        readTimeout = 5000
+        instanceFollowRedirects = false
+    }
+    try {
+        val code = connection.responseCode
+        // Older firmware can still use the original default settings.
+        if (code == 404 && resolution == "QVGA" && quality == 10) return
+        if (code != 200) error("Camera settings rejected (HTTP $code). Update firmware or select a lower resolution.")
+        val reply = connection.inputStream.bufferedReader().use { it.readText() }.trim()
+        if (reply != "OK:$resolution:$quality") error("Camera settings not confirmed")
+        // Flush frames queued before the sensor settings changed.
+        repeat(2) { fetchImage(captureUrl) }
+    } finally {
+        connection.disconnect()
     }
 }
 
@@ -377,6 +428,11 @@ internal class QueueingTtsHelper(context: Context) {
     suspend fun waitForSlot(maxPendingAhead: Int) {
         while (!hasResponseSlot(utteranceTexts.size, maxPendingAhead)) delay(100L)
     }
+
+    suspend fun awaitSpeechFinished(): Boolean = withTimeoutOrNull(120000L) {
+        while (utteranceTexts.isNotEmpty()) delay(100L)
+        true
+    } ?: false
 
     fun stopSpeaking() {
         utteranceTexts.clear()

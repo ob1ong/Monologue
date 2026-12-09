@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include "esp_sleep.h"
+#include "esp_system.h"
 
 // Bluetooth additions
 #include <BLEDevice.h>
@@ -23,6 +24,8 @@ String password = "";
 BLECharacteristic *statusChar = nullptr;
 
 bool serversStarted = false;
+bool cameraReady = false;
+unsigned long cameraRetryAt = 0;
 bool wifiRequested = false;
 bool wifiConnecting = false;
 bool sleepRequested = false;
@@ -35,6 +38,7 @@ void startCameraServer();
 void setupLedFlash();
 
 WebServer sleepServer(82);
+framesize_t maxCaptureSize = FRAMESIZE_QVGA;
 
 // ===========================
 // Bluetooth status
@@ -217,13 +221,63 @@ void enterSleep() {
     "Configuring wake on BOOT button (GPIO0)..."
   );
 
-  esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);
+  if (esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0) != ESP_OK) {
+    sendStatus("SLEEP_FAILED");
+    return;
+  }
+  sendStatus("SLEEPING");
+  delay(500);
+  // Stop wireless traffic before deep sleep.
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(300);
+  // Camera server shutdown must be coordinated with its HTTP handlers.
+  // Do not deinitialise a camera while a handler may hold a frame buffer.
+  BLEDevice::deinit(false);
 
   Serial.println("Entering deep sleep now");
 
   delay(100);
 
   esp_deep_sleep_start();
+}
+
+// Apply only between sessions; do not use while another client is streaming.
+void handleCameraQuality() {
+  sensor_t *sensor = esp_camera_sensor_get();
+  if (!sensor) {
+    sleepServer.send(503, "text/plain", "Camera unavailable");
+    return;
+  }
+  String size = sleepServer.arg("resolution");
+  String q = sleepServer.arg("quality");
+  framesize_t target;
+  if (size == "QVGA") target = FRAMESIZE_QVGA;
+  else if (size == "VGA") target = FRAMESIZE_VGA;
+  else if (size == "SVGA") target = FRAMESIZE_SVGA;
+  else if (size == "XGA") target = FRAMESIZE_XGA;
+  else if (size == "SXGA") target = FRAMESIZE_SXGA;
+  else if (size == "UXGA") target = FRAMESIZE_UXGA;
+  else {
+    sleepServer.send(400, "text/plain", "Unknown resolution");
+    return;
+  }
+  int quality = q.toInt();
+  if (q != String(quality) || quality < 10 || quality > 40 || target > maxCaptureSize) {
+    sleepServer.send(400, "text/plain", "Unsupported resolution or JPEG quality");
+    return;
+  }
+  framesize_t previous = (framesize_t)sensor->status.framesize;
+  int previousQuality = sensor->status.quality;
+  if (sensor->set_framesize(sensor, target) != 0 ||
+      sensor->status.framesize != target ||
+      sensor->set_quality(sensor, quality) != 0 || sensor->status.quality != quality) {
+    sensor->set_framesize(sensor, previous);
+    sensor->set_quality(sensor, previousQuality);
+    sleepServer.send(422, "text/plain", "Camera rejected settings");
+    return;
+  }
+  sleepServer.send(200, "text/plain", "OK:" + size + ":" + String(quality));
 }
 
 void handleSleep() {
@@ -245,6 +299,10 @@ void handleSleep() {
 
 void startWiFi() {
 
+  if (!cameraReady) {
+    sendStatus("WIFI_FAILED");
+    return;
+  }
   if (ssid.isEmpty()) {
 
     sendStatus("WIFI_NOT_SET");
@@ -297,6 +355,7 @@ void checkWiFi() {
         handleSleep
       );
 
+      sleepServer.on("/camera-quality", HTTP_POST, handleCameraQuality);
       sleepServer.begin();
 
       serversStarted = true;
@@ -337,17 +396,7 @@ void checkWiFi() {
 // Original camera setup
 // ===========================
 
-void setup() {
-
-  Serial.begin(115200);
-
-  delay(3000);
-
-  Serial.setDebugOutput(true);
-
-  Serial.println();
-
-  Serial.println("Booting...");
+bool initCamera() {
 
   camera_config_t config = {};
 
@@ -431,14 +480,16 @@ void setup() {
       err
     );
 
-    return;
+    return false;
   }
 
+  maxCaptureSize = config.frame_size;
   sensor_t *s = esp_camera_sensor_get();
 
   if (s == nullptr) {
     Serial.println("Camera sensor unavailable");
-    return;
+    esp_camera_deinit();
+    return false;
   }
 
   if (s->id.PID == OV3660_PID) {
@@ -477,8 +528,15 @@ void setup() {
 
   Serial.println("Camera init OK");
 
-  // Bluetooth replaces the original hardcoded WiFi setup
+  return true;
+}
 
+void setup() {
+  Serial.begin(115200);
+  delay(3000);
+  Serial.printf("Reset reason: %d, wake cause: %d\n", (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
+  cameraReady = initCamera();
+  cameraRetryAt = millis();
   startBluetooth();
 
   Serial.println("Waiting for WiFi credentials from app");
@@ -489,6 +547,11 @@ void setup() {
 // ===========================
 
 void loop() {
+
+  if (!cameraReady && millis() - cameraRetryAt >= 5000) {
+    cameraRetryAt = millis();
+    cameraReady = initCamera();
+  }
 
   if (restartAdvertising) {
 
@@ -509,10 +572,6 @@ void loop() {
   if (sleepRequested) {
 
     sleepRequested = false;
-
-    sendStatus("SLEEPING");
-
-    delay(500);
 
     enterSleep();
   }

@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -53,6 +54,7 @@ class BleManager(private val context: Context) {
             throw IllegalStateException("Bluetooth permissions not granted")
         }
 
+        disconnect()
         val bluetoothAdapter = adapter ?: throw IllegalStateException("Bluetooth not available")
         val scanner = bluetoothAdapter.bluetoothLeScanner ?: throw IllegalStateException("BLE scanner not available")
 
@@ -62,14 +64,14 @@ class BleManager(private val context: Context) {
                     val name = result.device.name ?: result.scanRecord?.deviceName
                     val uuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
 
-                    if (name == targetName || uuids.contains(SERVICE_UUID)) {
+                    if (cont.isActive && (name == targetName || uuids.contains(SERVICE_UUID))) {
                         scanner.stopScan(this)
                         cont.resume(result.device)
                     }
                 }
 
                 override fun onScanFailed(errorCode: Int) {
-                    cont.resumeWithException(IllegalStateException("Scan failed: $errorCode"))
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException("Scan failed: $errorCode"))
                 }
             }
 
@@ -88,7 +90,8 @@ class BleManager(private val context: Context) {
             val callback = object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
-                        if (!resumed) {
+                        if (gatt === g) disconnect() else g.close()
+                        if (!resumed && cont.isActive) {
                             resumed = true
                             cont.resumeWithException(IllegalStateException("GATT connect failed: $status"))
                         }
@@ -98,7 +101,11 @@ class BleManager(private val context: Context) {
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         g.discoverServices()
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        disconnect()
+                        if (gatt === g) disconnect() else g.close()
+                        if (!resumed && cont.isActive) {
+                            resumed = true
+                            cont.resumeWithException(IllegalStateException("Disconnected during setup"))
+                        }
                     }
                 }
 
@@ -197,7 +204,11 @@ class BleManager(private val context: Context) {
                 }
             }
 
-            gatt = device.connectGatt(context, false, callback)
+            val connection = device.connectGatt(context, false, callback)
+            gatt = connection
+            cont.invokeOnCancellation {
+                if (gatt === connection) disconnect() else connection.close()
+            }
         }
     }
 
@@ -253,10 +264,13 @@ class BleManager(private val context: Context) {
         val g = gatt ?: throw IllegalStateException("Not connected")
         val ch = statusChar ?: throw IllegalStateException("Status characteristic missing")
 
-        return suspendCancellableCoroutine { cont ->
+        return withTimeout(4000L) { suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { pendingReadContinuation = null }
             pendingReadContinuation = { result ->
-                result.onSuccess { cont.resume(it) }
-                result.onFailure { cont.resumeWithException(it) }
+                if (cont.isActive) {
+                    result.onSuccess { cont.resume(it) }
+                    result.onFailure { cont.resumeWithException(it) }
+                }
             }
 
             val ok = g.readCharacteristic(ch)
@@ -264,7 +278,7 @@ class BleManager(private val context: Context) {
                 pendingReadContinuation = null
                 cont.resumeWithException(IllegalStateException("Failed to start characteristic read"))
             }
-        }
+        } }
     }
 
     fun clearStatusMessages() {
@@ -276,9 +290,10 @@ class BleManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
-        gatt?.disconnect()
-        gatt?.close()
+        val old = gatt
         gatt = null
+        old?.disconnect()
+        old?.close()
         commandChar = null
         statusChar = null
         pendingReadContinuation = null

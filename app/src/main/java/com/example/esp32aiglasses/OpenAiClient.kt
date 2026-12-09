@@ -8,6 +8,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal class OpenAiHttpException(val code: Int) : Exception("OpenAI HTTP $code")
+
 class OpenAiClient {
     private val client = OkHttpClient()
 
@@ -56,7 +58,7 @@ class OpenAiClient {
             val raw = response.body?.string().orEmpty()
 
             if (!response.isSuccessful) {
-                throw IllegalStateException("OpenAI error ${response.code}: $raw")
+                throw OpenAiHttpException(response.code)
             }
 
             val json = JSONObject(raw)

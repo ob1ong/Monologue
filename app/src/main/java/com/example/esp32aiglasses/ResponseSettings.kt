@@ -21,3 +21,25 @@ internal fun sceneDifference(a: IntArray, b: IntArray): Double {
     require(a.size == b.size && a.isNotEmpty())
     return a.indices.sumOf { abs(a[it] - b[it]) }.toDouble() / a.size
 }
+
+
+// Illustrative model only: currents and cycle times are assumptions, not measurements.
+// Wi-Fi and camera stay on between captures, so longer intervals do not imply deep sleep.
+internal fun estimateBatteryRuntime(capacityMah: Int, resolution: String, quality: Int,
+    interval: Int, words: Int, speechSpeed: Float, maxAhead: Int, once: Boolean): Pair<Double, Double> {
+    val pixels = when (resolution) {
+        "VGA" -> 307200.0; "SVGA" -> 480000.0; "XGA" -> 786432.0
+        "SXGA" -> 1310720.0; "UXGA" -> 1920000.0; else -> 76800.0
+    }
+    val transferSeconds = 0.5 + 0.5 * (pixels / 76800.0) * (1.0 - (quality.coerceIn(10, 40) - 10) / 60.0)
+    val speechSeconds = words.coerceIn(10, 100) / (2.5 * speechSpeed.coerceIn(0.5f, 2f))
+    // Assume 3 seconds of API latency; speech may overlap capture when buffering.
+    val cycleSeconds = if (maxAhead == 0) transferSeconds + 3.0 + speechSeconds + interval.coerceIn(0, 60)
+        else maxOf(transferSeconds + 3.0 + interval.coerceIn(0, 60), speechSeconds)
+    val duty = if (once) 0.0 else (transferSeconds / cycleSeconds).coerceIn(0.0, 1.0)
+    val lowCurrent = 80.0 + 80.0 * duty
+    val highCurrent = 150.0 + 150.0 * duty
+    val usableMah = capacityMah.coerceIn(500, 10000) * 0.85
+    // One-shot ignores the small initial capture energy; this is connected idle runtime.
+    return (usableMah / highCurrent) to (usableMah / lowCurrent)
+}
