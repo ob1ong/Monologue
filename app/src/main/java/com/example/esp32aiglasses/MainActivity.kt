@@ -151,7 +151,8 @@ fun AppScreen() {
     var imageMirror by remember { mutableStateOf(prefs.getBoolean("image_mirror", true)) }
     var status by remember { mutableStateOf("Not connected") }
     var connectionBusy by remember { mutableStateOf(false) }
-    var scanJob by remember { mutableStateOf<Job?>(null) }
+    var connectionJob by remember { mutableStateOf<Job?>(null) }
+    var cancellingConnection by remember { mutableStateOf(false) }
     val running by MonologueService.running
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
@@ -352,9 +353,9 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    scanJob = scope.launch {
+                    connectionBusy = true
+                    connectionJob = scope.launch {
                         try {
-                            connectionBusy = true
                             captureUrl = ""
                             status = "Scanning..."
                             withTimeout(15_000L) {
@@ -364,13 +365,13 @@ fun AppScreen() {
                             bleManager.clearStatusMessages()
                             status = "Connected to ESP32"
                         } catch (e: Exception) {
-                            bleManager.disconnect()
+                            runCatching { bleManager.disconnect() }
                             if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) {
                                 status = "Scan cancelled"
                                 throw e
                             }
                             status = "Connect failed: ${e.message}"
-                        } finally { connectionBusy = false }
+                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
                     }
                 },
                 enabled = !running && !connectionBusy,
@@ -382,7 +383,8 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    scope.launch {
+                    connectionBusy = true
+                    connectionJob = scope.launch {
                         try {
                             if (wifiSsid.isBlank()) {
                                 status = "Enter Wi-Fi SSID"
@@ -437,7 +439,7 @@ fun AppScreen() {
                         } catch (e: Exception) {
                             if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                             status = "Wi-Fi setup failed: ${e.message}"
-                        } finally { connectionBusy = false }
+                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
                     }
                 },
                 enabled = !running && !connectionBusy,
@@ -449,9 +451,9 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    scope.launch {
+                    connectionBusy = true
+                    connectionJob = scope.launch {
                         try {
-                            connectionBusy = true
                             bleManager.clearStatusMessages()
                             MonologueService.stop(context)
                             bleManager.sendCommand("SLEEP")
@@ -469,7 +471,7 @@ fun AppScreen() {
                         } catch (e: Exception) {
                             if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                             status = "Sleep failed: ${e.message}"
-                        } finally { connectionBusy = false }
+                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
                     }
                 },
                 enabled = !connectionBusy,
@@ -512,11 +514,27 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    if (scanJob?.isActive == true) {
-                        scanJob?.cancel()
-                        status = "Scan cancelled"
+                    if (cancellingConnection) return@Button
+                    val pending = connectionJob
+                    if (connectionBusy || pending?.isActive == true) {
+                        cancellingConnection = true
+                        status = "Cancelling connection..."
+                        scope.launch {
+                            try {
+                                pending?.cancel()
+                                pending?.join()
+                                runCatching { bleManager.disconnect() }
+                                captureUrl = ""
+                            } finally {
+                                connectionJob = null
+                                connectionBusy = false
+                                cancellingConnection = false
+                                status = "Connection cancelled"
+                            }
+                        }
                     } else {
                         MonologueService.stop(context)
+                        connectionBusy = false
                         status = "Stopped"
                     }
                 },
