@@ -1,5 +1,6 @@
 #include "esp_camera.h"
 #include <WiFi.h>
+#include <Preferences.h>
 #include <WebServer.h>
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -25,6 +26,9 @@ BLECharacteristic *statusChar = nullptr;
 
 bool serversStarted = false;
 bool cameraReady = false;
+bool batterySaver = false; // Active mode; frame buffers are allocated at camera init.
+Preferences powerPrefs;
+bool powerPrefsReady = false;
 unsigned long cameraRetryAt = 0;
 bool wifiRequested = false;
 bool wifiConnecting = false;
@@ -267,6 +271,28 @@ void handleCameraQuality() {
     sleepServer.send(400, "text/plain", "Unsupported resolution or JPEG quality");
     return;
   }
+  String mode = sleepServer.arg("mode");
+  if (mode.length() && mode != "saver" && mode != "performance") {
+    sleepServer.send(400, "text/plain", "Unknown power mode");
+    return;
+  }
+  if (mode.length()) {
+    bool requestedSaver = mode == "saver";
+    if (!powerPrefsReady) {
+      sleepServer.send(503, "text/plain", "Power settings unavailable");
+      return;
+    }
+    if (powerPrefs.getBool("saver", false) != requestedSaver &&
+        powerPrefs.putBool("saver", requestedSaver) == 0) {
+      sleepServer.send(503, "text/plain", "Could not save power mode");
+      return;
+    }
+    if (requestedSaver != batterySaver) {
+      // Do not deinit while the separate camera server may hold a frame.
+      sleepServer.send(409, "text/plain", "Power mode saved; reset and reconnect");
+      return;
+    }
+  }
   framesize_t previous = (framesize_t)sensor->status.framesize;
   int previousQuality = sensor->status.quality;
   if (sensor->set_framesize(sensor, target) != 0 ||
@@ -277,7 +303,9 @@ void handleCameraQuality() {
     sleepServer.send(422, "text/plain", "Camera rejected settings");
     return;
   }
-  sleepServer.send(200, "text/plain", "OK:" + size + ":" + String(quality));
+  String reply = "OK:" + size + ":" + String(quality);
+  if (mode.length()) reply += ":" + mode;
+  sleepServer.send(200, "text/plain", reply);
 }
 
 void handleSleep() {
@@ -321,7 +349,7 @@ void startWiFi() {
     password.c_str()
   );
 
-  WiFi.setSleep(false);
+  WiFi.setSleep(batterySaver);
 
   wifiConnecting = true;
 
@@ -443,9 +471,9 @@ bool initCamera() {
 
       config.jpeg_quality = 10;
 
-      config.fb_count = 2;
+      config.fb_count = batterySaver ? 1 : 2;
 
-      config.grab_mode = CAMERA_GRAB_LATEST;
+      config.grab_mode = batterySaver ? CAMERA_GRAB_WHEN_EMPTY : CAMERA_GRAB_LATEST;
 
     } else {
 
@@ -535,6 +563,8 @@ void setup() {
   Serial.begin(115200);
   delay(3000);
   Serial.printf("Reset reason: %d, wake cause: %d\n", (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
+  powerPrefsReady = powerPrefs.begin("mono-power", false);
+  batterySaver = powerPrefsReady && powerPrefs.getBool("saver", false);
   cameraReady = initCamera();
   cameraRetryAt = millis();
   startBluetooth();

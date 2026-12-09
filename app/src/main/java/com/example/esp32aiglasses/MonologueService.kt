@@ -34,7 +34,7 @@ internal data class SessionConfig(
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
     val speechSpeed: Float, val speechPitch: Float, val memoryCount: Int,
     val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
-    val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false
+    val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false, val batterySaver: Boolean = false
 )
 
 class MonologueService : Service() {
@@ -155,7 +155,7 @@ class MonologueService : Service() {
             if (!ttsSpeaker.awaitReady()) error("TTS failed to initialize")
             ttsSpeaker.configure(c.speechSpeed, c.speechPitch, c.voiceName)
             status.value = "Applying camera settings..."
-            withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality) }
+            withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver) }
             val history = ArrayDeque<String>()
             var previousScene: IntArray? = null
             var failures = 0
@@ -243,11 +243,12 @@ class MonologueService : Service() {
     }
 }
 
-private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int) {
+private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int, batterySaver: Boolean) {
     require(resolution in setOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA"))
     require(quality in 10..40)
     val capture = URL(captureUrl)
-    val endpoint = URL(capture.protocol, capture.host, 82, "/camera-quality?resolution=$resolution&quality=$quality")
+    val mode = if (batterySaver) "saver" else "performance"
+    val endpoint = URL(capture.protocol, capture.host, 82, "/camera-quality?resolution=$resolution&quality=$quality&mode=$mode")
     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 5000
@@ -257,10 +258,14 @@ private fun applyCameraQuality(captureUrl: String, resolution: String, quality: 
     try {
         val code = connection.responseCode
         // Older firmware can still use the original default settings.
-        if (code == 404 && resolution == "QVGA" && quality == 10) return
+        if (code == 404 && resolution == "QVGA" && quality == 10 && !batterySaver) return
+        if (code == 409) error("Power mode saved. Press RESET on the glasses, reconnect Wi-Fi and start again.")
         if (code != 200) error("Camera settings rejected (HTTP $code). Update firmware or select a lower resolution.")
         val reply = connection.inputStream.bufferedReader().use { it.readText() }.trim()
-        if (reply != "OK:$resolution:$quality") error("Camera settings not confirmed")
+        if (reply != "OK:$resolution:$quality:$mode" &&
+            !(reply == "OK:$resolution:$quality" && !batterySaver)) {
+            error("Camera power mode not confirmed. Update the glasses firmware.")
+        }
         // Flush frames queued before the sensor settings changed.
         repeat(2) { fetchImage(captureUrl) }
     } finally {

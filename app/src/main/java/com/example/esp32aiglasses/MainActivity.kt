@@ -144,6 +144,7 @@ fun AppScreen() {
     val cameraDimensions = listOf("320 × 240", "640 × 480", "800 × 600", "1024 × 768", "1280 × 1024", "1600 × 1200")
     var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", "QVGA")?.takeIf { it in cameraResolutions } ?: "QVGA") }
     var cameraQuality by remember { mutableStateOf(prefs.getInt("camera_quality", 10).coerceIn(10, 40)) }
+    var batterySaver by remember { mutableStateOf(prefs.getBoolean("battery_saver", false)) }
     var batteryCapacity by remember { mutableStateOf(prefs.getInt("battery_capacity", 3000).coerceIn(500, 10000)) }
     var cameraMenuOpen by remember { mutableStateOf(false) }
     var imageMirror by remember { mutableStateOf(prefs.getBoolean("image_mirror", true)) }
@@ -274,20 +275,25 @@ fun AppScreen() {
                 discardOutdated = it; prefs.edit().putBoolean("discard_outdated", it).apply()
             }
             Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
+            Text("Power mode", style = MaterialTheme.typography.titleMedium)
+            ToggleSetting("Battery saver mode", batterySaver, !running) {
+                batterySaver = it; prefs.edit().putBoolean("battery_saver", it).apply()
+            }
+            Text("Uses one camera buffer and Wi-Fi power saving. Changing modes requires restarting the glasses and reconnecting when prompted. Image quality is unchanged; capture may be slower.", style = MaterialTheme.typography.bodySmall)
             Text("Battery estimate from full charge", style = MaterialTheme.typography.titleMedium)
             IntegerSetting("Battery capacity (mAh)", batteryCapacity, 500, 10000, 250, !running) {
                 batteryCapacity = it; prefs.edit().putInt("battery_capacity", it).apply()
             }
             val estimate = estimateBatteryRuntime(batteryCapacity, cameraResolution, cameraQuality,
-                captureInterval, responseWords, speechSpeed, maxAhead, false)
+                captureInterval, responseWords, speechSpeed, maxAhead, false, batterySaver)
             Text(String.format(Locale.US, "Estimated glasses runtime: %.1f–%.1f hours", estimate.first, estimate.second))
-            Text("Continuous mode estimate. Capture once leaves the glasses connected and awake.", style = MaterialTheme.typography.bodySmall)
+            Text("Estimate for the selected power mode, with the camera powered between requests. Capture once leaves the glasses awake.", style = MaterialTheme.typography.bodySmall)
             Text("Illustrative model, not measured battery level. Actual runtime depends on Wi-Fi, camera, battery health and processing delays; phone battery excluded.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
                 speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
                 onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
-                cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000
+                cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000; batterySaver = false
                 prefs.edit().clear().apply()
             }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) { Text("Reset customisation") }
 
@@ -482,7 +488,7 @@ fun AppScreen() {
                     MonologueService.start(context, SessionConfig(
                         apiKey.trim(), captureUrl, prompt, captureInterval,
                         responseWords, maxAhead, speechSpeed, speechPitch,
-                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce
+                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce, batterySaver
                     ))
                     status = "Session requested"
                 } catch (e: Exception) {

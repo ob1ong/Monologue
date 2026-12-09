@@ -26,7 +26,7 @@ internal fun sceneDifference(a: IntArray, b: IntArray): Double {
 // Illustrative model only: currents and cycle times are assumptions, not measurements.
 // Wi-Fi and camera stay on between captures, so longer intervals do not imply deep sleep.
 internal fun estimateBatteryRuntime(capacityMah: Int, resolution: String, quality: Int,
-    interval: Int, words: Int, speechSpeed: Float, maxAhead: Int, once: Boolean): Pair<Double, Double> {
+    interval: Int, words: Int, speechSpeed: Float, maxAhead: Int, once: Boolean, batterySaver: Boolean = false): Pair<Double, Double> {
     val pixels = when (resolution) {
         "VGA" -> 307200.0; "SVGA" -> 480000.0; "XGA" -> 786432.0
         "SXGA" -> 1310720.0; "UXGA" -> 1920000.0; else -> 76800.0
@@ -37,8 +37,9 @@ internal fun estimateBatteryRuntime(capacityMah: Int, resolution: String, qualit
     val cycleSeconds = if (maxAhead == 0) transferSeconds + 3.0 + speechSeconds + interval.coerceIn(0, 60)
         else maxOf(transferSeconds + 3.0 + interval.coerceIn(0, 60), speechSeconds)
     val duty = if (once) 0.0 else (transferSeconds / cycleSeconds).coerceIn(0.0, 1.0)
-    val lowCurrent = 80.0 + 80.0 * duty
-    val highCurrent = 150.0 + 150.0 * duty
+    // Conservative illustrative baselines, not measured savings. Camera remains powered.
+    val lowCurrent = (if (batterySaver) 130.0 else 150.0) + 35.0 * duty
+    val highCurrent = (if (batterySaver) 220.0 else 250.0) + 70.0 * duty
     val usableMah = capacityMah.coerceIn(500, 10000) * 0.85
     // One-shot ignores the small initial capture energy; this is connected idle runtime.
     return (usableMah / highCurrent) to (usableMah / lowCurrent)
