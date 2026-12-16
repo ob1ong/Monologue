@@ -40,6 +40,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -184,6 +188,7 @@ fun AppScreen() {
     var connectionBusy by remember { mutableStateOf(false) }
     var connectionJob by remember { mutableStateOf<Job?>(null) }
     var cancellingConnection by remember { mutableStateOf(false) }
+    val bleConnected by bleManager.connected.collectAsState()
     val running by MonologueService.running
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
@@ -539,10 +544,22 @@ fun AppScreen() {
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(sessionStatus)
+                    val (connectionLabel, connectionColor) = when {
+                        connectionBusy ->
+                            "Connecting / configuring glasses..." to Color(0xFFEAB54F)
+                        status.startsWith("Sleep acknowledged") ->
+                            "Glasses sleeping" to Color(0xFF9CA3AF)
+                        bleConnected && captureUrl.isNotBlank() ->
+                            "Bluetooth connected - camera address ready" to Color(0xFF4ADE80)
+                        bleConnected ->
+                            "Bluetooth connected - Wi-Fi setup required" to Color(0xFFEAB54F)
+                        else ->
+                            "Glasses disconnected" to Color(0xFFF87171)
+                    }
                     Text(
-                        if (captureUrl.isNotBlank())
-                            "Camera address available"
-                        else "Connect your glasses below"
+                        text = "● $connectionLabel",
+                        color = connectionColor,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
@@ -608,6 +625,12 @@ fun AppScreen() {
                 Text("Stop Monologue")
             }
 
+            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = Color(0xFF394250))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
             Button(
                 onClick = { startSession(true) },
                 enabled = !running && !connectionBusy,
@@ -616,7 +639,11 @@ fun AppScreen() {
             ) {
                 Text("Capture Once")
             }
-            Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "Capture Once takes one image and delivers one spoken response, then stops. Glasses stay awake until you select Sleep Glasses.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            }
 
             OutlinedButton(
                 onClick = { showDevice = !showDevice },
@@ -904,13 +931,13 @@ fun AppScreen() {
                     runCatching {
                         context.startActivity(Intent(
                             Intent.ACTION_VIEW,
-                            Uri.parse("https://ai-monolouge.netlify.app/")
+                            Uri.parse("https://ai-monologue.netlify.app/")
                         ))
                     }
                 }
             ) { Text("Visit Monologue website") }
 
-            Text("Monologue 2.1.1",
+            Text("Monologue 2.2.2",
                 style = MaterialTheme.typography.bodySmall
             )
         }
