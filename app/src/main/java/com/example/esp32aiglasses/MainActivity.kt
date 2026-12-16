@@ -171,6 +171,28 @@ fun AppScreen() {
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
 
+    fun cancelConnection() {
+        if (cancellingConnection) return
+
+        val pending = connectionJob
+        cancellingConnection = true
+        status = "Cancelling connection..."
+
+        scope.launch {
+            try {
+                pending?.cancel()
+                pending?.join()
+                runCatching { bleManager.disconnect() }
+                captureUrl = ""
+            } finally {
+                connectionJob = null
+                connectionBusy = false
+                cancellingConnection = false
+                status = "Connection cancelled"
+            }
+        }
+    }
+
     BackHandler(enabled = showSettings || showVibe) {
         voiceMenuOpen = false
         rotationMenuOpen = false
@@ -463,34 +485,15 @@ fun AppScreen() {
 
             Button(
                 onClick = {
-                    if (cancellingConnection) return@Button
-                    val pending = connectionJob
-                    if (connectionBusy || pending?.isActive == true) {
-                        cancellingConnection = true
-                        status = "Cancelling connection..."
-                        scope.launch {
-                            try {
-                                pending?.cancel()
-                                pending?.join()
-                                runCatching { bleManager.disconnect() }
-                                captureUrl = ""
-                            } finally {
-                                connectionJob = null
-                                connectionBusy = false
-                                cancellingConnection = false
-                                status = "Connection cancelled"
-                            }
-                        }
-                    } else {
-                        MonologueService.stop(context)
-                        connectionBusy = false
-                        status = "Stopped"
-                    }
+                    MonologueService.stop(context)
+                    status = "Stopped"
+
                 },
+                enabled = running,
                 modifier = Modifier.fillMaxWidth(),
                 colors = whiteButtonColors()
             ) {
-                Text("Stop / Cancel")
+                Text("Stop Monologue")
             }
 
             Button(
@@ -557,6 +560,11 @@ fun AppScreen() {
 
             Button(
                 onClick = {
+                    if (connectionBusy) {
+                        cancelConnection()
+                        return@Button
+                    }
+
                     connectionBusy = true
                     connectionJob = scope.launch {
                         try {
@@ -578,11 +586,17 @@ fun AppScreen() {
                         } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
                     }
                 },
-                enabled = !running && !connectionBusy,
+                enabled = !running && !cancellingConnection,
                 modifier = Modifier.fillMaxWidth(),
                 colors = whiteButtonColors()
             ) {
-                Text("Connect ESP32")
+                Text(
+                    when {
+                        cancellingConnection -> "Cancelling..."
+                        connectionBusy -> "Cancel connection"
+                        else -> "Connect ESP32"
+                    }
+                )
             }
 
             Button(
