@@ -32,6 +32,9 @@ class BleManager(private val context: Context) {
     private val adapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
 
+    private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
+
     private var gatt: BluetoothGatt? = null
     private var commandChar: BluetoothGattCharacteristic? = null
     private var statusChar: BluetoothGattCharacteristic? = null
@@ -158,6 +161,7 @@ class BleManager(private val context: Context) {
                         if (status == BluetoothGatt.GATT_SUCCESS) {
                             if (!resumed) {
                                 resumed = true
+                                _connected.value = true
                                 cont.resume(Unit)
                             }
                         } else {
@@ -290,6 +294,7 @@ class BleManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
+        _connected.value = false
         val old = gatt
         gatt = null
         old?.disconnect()

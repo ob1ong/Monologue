@@ -153,7 +153,7 @@ The API key is encrypted locally using Android Keystore.
 
 ## Website
 
-https://ai-monolouge.netlify.app/
+https://ai-monologue.netlify.app/
 
 ## Development status
 
