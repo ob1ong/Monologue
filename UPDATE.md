@@ -1,3 +1,19 @@
+# Monologue 2.0 — Development preview
+
+- Added Vibe Code.
+- Added encrypted API key storage.
+- Refreshed Android interface.
+- Preserved Capture Once and continuous Monologue.
+- Added observation history and replay.
+- Added reset confirmation and experience management.
+- Added website link.
+- Improved API and image processing reliability.
+- Updated GitHub Actions.
+
+Build and hardware validation required before release.
+
+---
+
 # MONOLOGUE Android 1.1 — build and publish
 
 This is a source update, not a compiled APK. The original ESP32 firmware does not change. The existing repository APK is still the old version until you replace it.

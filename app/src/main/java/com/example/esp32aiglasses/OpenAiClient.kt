@@ -11,7 +11,9 @@ import org.json.JSONObject
 internal class OpenAiHttpException(val code: Int) : Exception("OpenAI HTTP $code")
 
 class OpenAiClient {
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     fun cancelAll() { client.dispatcher.cancelAll() }
 
@@ -20,6 +22,7 @@ class OpenAiClient {
 
         val bodyJson = JSONObject().apply {
             put("model", "gpt-4.1-mini")
+            put("store", false)
             put("max_output_tokens", responseTokenLimit(responseWords))
             put(
                 "input",

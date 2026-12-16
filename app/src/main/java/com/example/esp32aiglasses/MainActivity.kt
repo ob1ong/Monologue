@@ -2,6 +2,13 @@ package com.example.esp32aiglasses
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -55,9 +62,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val AppDarkColors = darkColorScheme(
-    background = Color.Black,
-    surface = Color.Black,
-    primary = Color.White,
+    background = Color(0xFF101113),
+    surface = Color(0xFF191B1E),
+    primary = Color(0xFFA5D9BB),
     onPrimary = Color.Black,
     secondary = Color.White,
     onSecondary = Color.Black,
@@ -122,7 +129,14 @@ fun AppScreen() {
     val settingsScrollState = rememberScrollState()
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    var apiKey by remember { mutableStateOf("") }
+    val keyStore = remember { SecureKeyStore(context) }
+    val vibeStore = remember { VibeStore(context) }
+    var apiKey by remember { mutableStateOf(keyStore.load()) }
+    var keyStatus by remember { mutableStateOf("") }
+    var showVibe by rememberSaveable { mutableStateOf(false) }
+    var showDevice by rememberSaveable { mutableStateOf(true) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var activeVibe by remember { mutableStateOf(vibeStore.active()) }
     var wifiSsid by remember { mutableStateOf("") }
     var wifiPassword by remember { mutableStateOf("") }
     var captureUrl by MonologueService.captureUrl
@@ -157,11 +171,12 @@ fun AppScreen() {
     val lastResponse by MonologueService.lastResponse
     val currentSpokenText by MonologueService.currentSpeech
 
-    BackHandler(enabled = showSettings) {
+    BackHandler(enabled = showSettings || showVibe) {
         voiceMenuOpen = false
         rotationMenuOpen = false
         cameraMenuOpen = false
         showSettings = false
+        showVibe = false
     }
     val sessionStatus by MonologueService.status
     DisposableEffect(Unit) {
@@ -178,22 +193,89 @@ fun AppScreen() {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            if (showSettings) "Settings" else "ESP32 Monologue",
-            style = MaterialTheme.typography.titleLarge,
+            when {
+                showVibe -> "Vibe Code"
+                showSettings -> "Settings"
+                else -> "monologue."
+            },
+            style = MaterialTheme.typography.headlineLarge,
             color = Color.White
         )
-        Button(
-            onClick = {
-                voiceMenuOpen = false
-                rotationMenuOpen = false
-                cameraMenuOpen = false
-                showSettings = !showSettings
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = whiteButtonColors()
-        ) { Text(if (showSettings) "Back to Home" else "Settings") }
+        if (showSettings || showVibe) {
+            OutlinedButton(
+                onClick = {
+                    showSettings = false
+                    showVibe = false
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Back to home") }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showSettings = true },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Settings") }
 
-        if (showSettings) {
+                Button(
+                    onClick = { showVibe = true },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Vibe Code") }
+            }
+
+            Text(
+                "Experience: ${activeVibe?.name ?: "Standard"}",
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+
+        if (showVibe) {
+            VibeCodeScreen(apiKey, vibeStore, running) {
+                activeVibe = it
+            }
+        } else if (showSettings) {
+            Text("OpenAI", style = MaterialTheme.typography.titleLarge)
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    keyStatus = ""
+                },
+                enabled = !running,
+                label = { Text("OpenAI API key") },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Button(
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    keyStatus = runCatching {
+                        keyStore.save(apiKey)
+                        if (apiKey.isBlank()) "API key removed"
+                        else "API key saved securely"
+                    }.getOrElse { "Could not save API key" }
+                }
+            ) { Text("Save API key") }
+
+            if (keyStatus.isNotBlank()) Text(keyStatus)
+
+            Text("Shared by Monologue, Capture Once and Vibe Code.")
+
+            TextButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://platform.openai.com/api-keys")
+                    ))
+                }
+            }) { Text("Get an OpenAI API key") }
+
             Text("Capture and speech", style = MaterialTheme.typography.titleMedium)
             Text("Stop the session to change these settings.", style = MaterialTheme.typography.bodySmall)
             IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running) {
@@ -292,24 +374,146 @@ fun AppScreen() {
             Text(String.format(Locale.US, "Estimated glasses runtime: %.1f–%.1f hours", estimate.first, estimate.second))
             Text("Estimate for the selected power mode, with the camera powered between requests. Capture once leaves the glasses awake.", style = MaterialTheme.typography.bodySmall)
             Text("Illustrative model, not measured battery level. Actual runtime depends on Wi-Fi, camera, battery health and processing delays; phone battery excluded.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
+            OutlinedButton(
+                onClick = { confirmReset = true },
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Reset to defaults") }
+
+            if (confirmReset) AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Restore defaults?") },
+                text = {
+                    Text("Your API key and saved experiences will be retained.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
                 captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
                 speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
                 onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
                 cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000; batterySaver = false
                 prefs.edit().clear().apply()
-            }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) { Text("Reset customisation") }
-
-        } else {
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text("OpenAI API Key", color = Color.White) },
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                colors = darkTextFieldColors()
+                vibeStore.activate(null)
+                activeVibe = null
+                confirmReset = false
+                    }) { Text("Reset") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        confirmReset = false
+                    }) { Text("Cancel") }
+                }
             )
 
+        } else {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFF191B1E)
+                )
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        if (running) "Monologue active"
+                        else "Ready when you are",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(sessionStatus)
+                    Text(
+                        if (captureUrl.isNotBlank())
+                            "Camera address available"
+                        else "Connect your glasses below"
+                    )
+                }
+            }
+
+            fun startSession(captureOnce: Boolean) {
+                if (running || connectionBusy) return
+                if (apiKey.isBlank()) {
+                    status = "Enter API key first"
+                    return
+                }
+                if (captureUrl.isBlank()) {
+                    status = "No capture URL yet"
+                    return
+                }
+                try {
+                    MonologueService.start(context, SessionConfig(
+                        apiKey.trim(), captureUrl,
+                        activeVibe?.instructions() ?: prompt,
+                        activeVibe?.interval ?: captureInterval,
+                        activeVibe?.words ?: responseWords,
+                        maxAhead, speechSpeed, speechPitch,
+                        memoryCount, activeVibe?.onlyChanged ?: onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce, batterySaver
+                    ))
+                    status = "Session requested"
+                } catch (e: Exception) {
+                    status = "Start failed: ${e.message}"
+                }
+            }
+
+            Button(
+                onClick = { startSession(false) },
+                enabled = !running && !connectionBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Start Monologue")
+            }
+
+            Button(
+                onClick = {
+                    if (cancellingConnection) return@Button
+                    val pending = connectionJob
+                    if (connectionBusy || pending?.isActive == true) {
+                        cancellingConnection = true
+                        status = "Cancelling connection..."
+                        scope.launch {
+                            try {
+                                pending?.cancel()
+                                pending?.join()
+                                runCatching { bleManager.disconnect() }
+                                captureUrl = ""
+                            } finally {
+                                connectionJob = null
+                                connectionBusy = false
+                                cancellingConnection = false
+                                status = "Connection cancelled"
+                            }
+                        }
+                    } else {
+                        MonologueService.stop(context)
+                        connectionBusy = false
+                        status = "Stopped"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Stop / Cancel")
+            }
+
+            Button(
+                onClick = { startSession(true) },
+                enabled = !running && !connectionBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Capture Once")
+            }
+            Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
+
+            OutlinedButton(
+                onClick = { showDevice = !showDevice },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (showDevice) "Hide device setup"
+                    else "Device setup"
+                )
+            }
+
+            if (showDevice) {
             OutlinedTextField(
                 value = wifiSsid,
                 onValueChange = { wifiSsid = it },
@@ -481,79 +685,6 @@ fun AppScreen() {
                 Text("Sleep Glasses")
             }
 
-            fun startSession(captureOnce: Boolean) {
-                if (running || connectionBusy) return
-                if (apiKey.isBlank()) {
-                    status = "Enter API key first"
-                    return
-                }
-                if (captureUrl.isBlank()) {
-                    status = "No capture URL yet"
-                    return
-                }
-                try {
-                    MonologueService.start(context, SessionConfig(
-                        apiKey.trim(), captureUrl, prompt, captureInterval,
-                        responseWords, maxAhead, speechSpeed, speechPitch,
-                        memoryCount, onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce, batterySaver
-                    ))
-                    status = "Session requested"
-                } catch (e: Exception) {
-                    status = "Start failed: ${e.message}"
-                }
-            }
-
-            Button(
-                onClick = { startSession(false) },
-                enabled = !running && !connectionBusy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Start")
-            }
-
-            Button(
-                onClick = {
-                    if (cancellingConnection) return@Button
-                    val pending = connectionJob
-                    if (connectionBusy || pending?.isActive == true) {
-                        cancellingConnection = true
-                        status = "Cancelling connection..."
-                        scope.launch {
-                            try {
-                                pending?.cancel()
-                                pending?.join()
-                                runCatching { bleManager.disconnect() }
-                                captureUrl = ""
-                            } finally {
-                                connectionJob = null
-                                connectionBusy = false
-                                cancellingConnection = false
-                                status = "Connection cancelled"
-                            }
-                        }
-                    } else {
-                        MonologueService.stop(context)
-                        connectionBusy = false
-                        status = "Stopped"
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Stop")
-            }
-
-            Button(
-                onClick = { startSession(true) },
-                enabled = !running && !connectionBusy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Capture once")
-            }
-            Text("One image, one spoken response, then stop. Glasses stay awake until you select Sleep Glasses.", style = MaterialTheme.typography.bodySmall)
-
             Button(
                 onClick = {
                     MonologueService.stop(context)
@@ -566,6 +697,8 @@ fun AppScreen() {
                 colors = whiteButtonColors()
             ) {
                 Text("Disconnect")
+            }
+
             }
 
             Text(
@@ -591,7 +724,78 @@ fun AppScreen() {
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp)
+                    .padding(bottom = 12.dp)
+            )
+
+            if (lastResponse.isNotBlank()) {
+                OutlinedButton(
+                    enabled = !running,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        scope.launch {
+                            if (voicePreview.awaitReady()) {
+                                voicePreview.configure(
+                                    speechSpeed,
+                                    speechPitch,
+                                    voiceName
+                                )
+                                voicePreview.stopSpeaking()
+                                voicePreview.speakQueued(lastResponse)
+                            }
+                        }
+                    }
+                ) { Text("Replay last response") }
+            }
+
+            val observations by MonologueService.observations
+            var showHistory by remember { mutableStateOf(false) }
+
+            OutlinedButton(
+                onClick = { showHistory = !showHistory },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (showHistory) "Hide history"
+                    else "Observation history"
+                )
+            }
+
+            if (showHistory) {
+                observations.asReversed().forEach {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Text(it, Modifier.padding(12.dp))
+                    }
+                }
+
+                TextButton(onClick = {
+                    MonologueService.observations.value = emptyList()
+                }) { Text("Clear history") }
+            }
+
+            OutlinedButton(
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    showSettings = true
+                    confirmReset = true
+                }
+            ) { Text("Reset to defaults") }
+
+            TextButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://ai-monolouge.netlify.app/")
+                        ))
+                    }
+                }
+            ) { Text("Visit Monologue website") }
+
+            Text(
+                "Monologue 2.0",
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }
@@ -621,12 +825,12 @@ private fun darkTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Color.White,
     unfocusedLabelColor = Color.White,
     cursorColor = Color.White,
-    focusedContainerColor = Color.Black,
-    unfocusedContainerColor = Color.Black
+    focusedContainerColor = Color(0xFF191B1E),
+    unfocusedContainerColor = Color(0xFF191B1E)
 )
 
 @Composable
 private fun whiteButtonColors() = ButtonDefaults.buttonColors(
-    containerColor = Color.White,
+    containerColor = Color(0xFFA5D9BB),
     contentColor = Color.Black
 )

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v1.3-reliability
+      - v2.0-vibe-code
       - main
   workflow_dispatch:
 

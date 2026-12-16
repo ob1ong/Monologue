@@ -1,3 +1,82 @@
+# Monologue 2.0 — Development preview
+
+Monologue is an open-source, audio-first AI glasses project
+for Android and ESP32 camera hardware.
+
+No microphone is required.
+
+## New in Monologue 2.0
+
+- Refreshed charcoal and sage-green interface.
+- Start Monologue and Capture Once.
+- Vibe Code natural-language experience creation.
+- AI-generated sliders and toggles.
+- Saved and editable custom experiences.
+- Shared OpenAI API key.
+- Android Keystore encryption.
+- Reset to defaults with confirmation.
+- Restore previous active experience.
+- Observation history and replay.
+- Collapsible device setup.
+- Website access directly from the app.
+- API request timeouts.
+- Reduced duplicate image processing.
+- Bounded image downloads.
+- Existing camera, BLE and speech settings retained.
+
+## Using Vibe Code
+
+1. Open Settings.
+2. Enter and save your OpenAI API key.
+3. Return home and select Vibe Code.
+4. Describe what your glasses should do.
+5. Generate and review the experience.
+6. Adjust the custom controls.
+7. Save and activate.
+8. Connect your glasses.
+9. Start Monologue or use Capture Once.
+
+Example experiences:
+
+- Historical Explorer
+- Nature Companion
+- Live Translation
+- Electronics Assistant
+- Silent Observer
+- Custom visual commentary
+
+Vibe Code generates validated configurations rather than
+unrestricted executable Android code.
+
+Custom controls influence image-analysis instructions.
+Available capabilities are limited to the implemented engine.
+
+The same OpenAI API key is used for all AI functionality.
+OpenAI API usage charges apply.
+
+Observation history is held in app-process memory.
+
+## Privacy
+
+Monologue does not require microphone access.
+Camera images are sent to OpenAI for analysis.
+API requests disable optional response storage.
+Other API data-handling policies may still apply.
+The API key is encrypted locally using Android Keystore.
+
+## Website
+
+https://ai-monolouge.netlify.app/
+
+## Development status
+
+Version 2.0 requires successful compilation and hardware
+testing before public release.
+
+---
+
+## Original project documentation
+
 # Monologue
 
 A wearable smart-glasses prototype built around an **ESP32 camera** and an **Android app**.

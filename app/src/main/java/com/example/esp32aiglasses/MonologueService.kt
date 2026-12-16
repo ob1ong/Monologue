@@ -48,6 +48,7 @@ class MonologueService : Service() {
         internal val running = mutableStateOf(false)
         internal val status = mutableStateOf("Stopped")
         internal val lastResponse = mutableStateOf("")
+        internal val observations = mutableStateOf<List<String>>(emptyList())
         internal val currentSpeech = mutableStateOf("")
         internal val captureUrl = mutableStateOf("")
 
@@ -167,8 +168,14 @@ class MonologueService : Service() {
                     status.value = "Fetching image..."
                     val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl) }
                     val processed = withContext(Dispatchers.Default) { transformCameraImage(imageBytes, c.imageRotation, c.imageMirror) }
-                    if (c.onlyChanged || c.discardOutdated) {
-                        val scene = withContext(Dispatchers.Default) { sceneSignature(processed) }
+                    val signature = if (c.onlyChanged || c.discardOutdated) {
+                        withContext(Dispatchers.Default) {
+                            sceneSignature(processed)
+                        }
+                    } else null
+
+                    if (signature != null) {
+                        val scene = signature
                         val prior = previousScene
                         val changed = prior == null || sceneDifference(prior, scene) >= 20.0
                         if (c.onlyChanged && !changed) {
@@ -188,11 +195,13 @@ class MonologueService : Service() {
                         client.analyzeImage(c.apiKey, instruction, processed, c.responseWords)
                     }
                     currentCoroutineContext().ensureActive()
-                    if (c.onlyChanged || c.discardOutdated) {
-                        previousScene = withContext(Dispatchers.Default) { sceneSignature(processed) }
+                    if (signature != null) {
+                        previousScene = signature
                     }
                     failures = 0
                     lastResponse.value = text
+                    observations.value =
+                        (observations.value + text).takeLast(50)
                     if (c.memoryCount > 0) {
                         history.addLast(text)
                         while (history.size > c.memoryCount) history.removeFirst()
@@ -275,8 +284,10 @@ private fun applyCameraQuality(captureUrl: String, resolution: String, quality: 
 
 private fun fetchImage(urlString: String): ByteArray {
     val url = URL(urlString)
+    require(url.protocol == "http" || url.protocol == "https")
     val connection = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
+        instanceFollowRedirects = false
         connectTimeout = 10000
         readTimeout = 15000
         doInput = true
@@ -293,6 +304,9 @@ private fun fetchImage(urlString: String): ByteArray {
             while (true) {
                 val count = input.read(buffer)
                 if (count == -1) break
+                require(output.size() + count <= 8 * 1024 * 1024) {
+                    "Camera response exceeds 8 MB"
+                }
                 output.write(buffer, 0, count)
             }
             return output.toByteArray()
