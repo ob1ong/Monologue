@@ -62,9 +62,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val AppDarkColors = darkColorScheme(
-    background = Color(0xFF101113),
-    surface = Color(0xFF191B1E),
-    primary = Color(0xFFA5D9BB),
+    background = Color(0xFF0B1220),
+    surface = Color(0xFF172844),
+    primary = Color(0xFF60A5FA),
     onPrimary = Color.Black,
     secondary = Color.White,
     onSecondary = Color.Black,
@@ -529,7 +529,7 @@ fun AppScreen() {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF191B1E)
+                    containerColor = Color(0xFF172844)
                 )
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -941,12 +941,12 @@ private fun darkTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Color.White,
     unfocusedLabelColor = Color.White,
     cursorColor = Color.White,
-    focusedContainerColor = Color(0xFF191B1E),
-    unfocusedContainerColor = Color(0xFF191B1E)
+    focusedContainerColor = Color(0xFF172844),
+    unfocusedContainerColor = Color(0xFF172844)
 )
 
 @Composable
 private fun whiteButtonColors() = ButtonDefaults.buttonColors(
-    containerColor = Color(0xFFA5D9BB),
+    containerColor = Color(0xFF60A5FA),
     contentColor = Color.Black
 )
