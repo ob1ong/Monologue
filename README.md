@@ -1,3 +1,60 @@
+# MONOLOGUE 2.2
+
+Proactive wearable visual AI for Android
+and ESP32 camera glasses.
+
+## Download
+
+[Download Monologue 2.2 APK](https://github.com/ob1ong/Monologue/releases/download/v2.2/Monologue.apk)
+
+## What's new in 2.2
+
+- Optional OpenAI natural AI voices
+- Multiple AI voice choices
+- Custom accent, tone and speaking style
+- Streaming AI audio
+- Voice preview and playback controls
+- Android text-to-speech fallback
+- Secure API key storage
+- Vibe Code experience creation and editing
+- Stack up to eight AI experiences
+- Merge experiences into new experiences
+- Custom experience controls
+- Observation history and replay
+- Permanent APK signing for future updates
+
+## AI voice setup
+
+1. Open Settings.
+2. Save your OpenAI API key.
+3. Enable Natural AI voice.
+4. Choose a voice and speaking instructions.
+5. Press Preview voice.
+
+Android speech remains the default.
+AI speech requires internet access and
+incurs additional OpenAI API charges.
+
+Monologue does not require a microphone.
+
+## Updating
+
+Future APKs signed with the same permanent
+certificate can be installed as updates.
+
+Users migrating from older independently
+signed APKs may need a one-time uninstall.
+
+Back up important settings before migrating.
+
+## Existing documentation and DIY guide
+
+The following documentation is retained
+from previous versions for reference.
+Current release information takes precedence.
+
+---
+
 # Monologue 2.1 — Vibe Code Studio
 
 Development preview.
