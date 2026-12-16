@@ -15,10 +15,23 @@ android {
         applicationId = "com.example.esp32aiglasses"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.1"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(1000)) ?: 1000
+        versionName = "2.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val signingFile = System.getenv("MONOLOGUE_SIGNING_FILE")
+            if (!signingFile.isNullOrBlank()) {
+                storeFile = file(signingFile)
+                storePassword = System.getenv("MONOLOGUE_KEY_PASSWORD")
+                keyAlias = "monologue"
+                keyPassword = System.getenv("MONOLOGUE_KEY_PASSWORD")
+                storeType = "PKCS12"
+            }
+        }
     }
 
     buildTypes {

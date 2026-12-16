@@ -401,7 +401,7 @@ internal class VibeCodeEngine {
         val body = JSONObject()
             .put("model", "gpt-4.1-mini")
             .put("instructions", instructions)
-            .put("input", input)
+            .put("input", "Return valid JSON only.\n\n" + input)
             .put("store", false)
             .put("max_output_tokens", 2500)
             .put("text", JSONObject().put(
@@ -420,7 +420,19 @@ internal class VibeCodeEngine {
 
         client.newCall(httpRequest).execute().use { response ->
             if (!response.isSuccessful) {
-                error("OpenAI HTTP ${response.code}")
+                val rawError = response.body?.string().orEmpty()
+                val detail = runCatching {
+                    JSONObject(rawError)
+                        .getJSONObject("error")
+                        .optString("message")
+                }.getOrDefault("Request rejected")
+
+                val safeDetail = detail.replace(
+                    Regex("sk-[A-Za-z0-9_-]+"),
+                    "[redacted]"
+                )
+
+                error("OpenAI HTTP ${response.code}: ${safeDetail.take(500)}")
             }
 
             val json = JSONObject(

@@ -449,6 +449,17 @@ fun AppScreen() {
                 }
             }
 
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it; prefs.edit().putString("prompt", it).apply() },
+                enabled = !running,
+                placeholder = { Text("Optional custom instructions") },
+                label = { Text("Custom prompt", color = Color.White) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = darkTextFieldColors(),
+                keyboardOptions = KeyboardOptions.Default
+            )
+
             fun startSession(captureOnce: Boolean) {
                 if (running || connectionBusy) return
                 if (apiKey.isBlank()) {
@@ -462,7 +473,10 @@ fun AppScreen() {
                 try {
                     MonologueService.start(context, SessionConfig(
                         apiKey.trim(), captureUrl,
-                        activeVibe?.instructions() ?: prompt,
+                        listOfNotNull(
+                            activeVibe?.instructions(),
+                            prompt.takeIf { it.isNotBlank() }
+                        ).joinToString("\n\n"),
                         activeVibe?.interval ?: captureInterval,
                         activeVibe?.words ?: responseWords,
                         maxAhead, speechSpeed, speechPitch,
@@ -534,16 +548,7 @@ fun AppScreen() {
                 colors = darkTextFieldColors()
             )
 
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it; prefs.edit().putString("prompt", it).apply() },
-                enabled = !running,
-                placeholder = { Text("Optional custom instructions") },
-                label = { Text("Prompt", color = Color.White) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = darkTextFieldColors(),
-                keyboardOptions = KeyboardOptions.Default
-            )
+
 
             Text(
                 text = if (captureUrl.isBlank()) {
@@ -807,7 +812,7 @@ fun AppScreen() {
                 }
             ) { Text("Visit Monologue website") }
 
-            Text("Monologue 2.1",
+            Text("Monologue 2.1.1",
                 style = MaterialTheme.typography.bodySmall
             )
         }
