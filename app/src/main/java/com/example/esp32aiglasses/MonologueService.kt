@@ -359,6 +359,18 @@ private fun sceneSignature(bytes: ByteArray): IntArray {
 }
 
 internal class QueueingTtsHelper(context: Context) {
+    private val appContext = context.applicationContext
+    private val aiScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.Main.immediate +
+        kotlinx.coroutines.SupervisorJob()
+    )
+    private var aiJob: kotlinx.coroutines.Job? = null
+    private val aiQueue = java.util.ArrayDeque<String>()
+    private var aiSpeed = 1f
+    private val voicePrefs = appContext.getSharedPreferences(
+        "monologue_settings", Context.MODE_PRIVATE
+    )
+
     private val ready = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tts: TextToSpeech
@@ -428,6 +440,7 @@ internal class QueueingTtsHelper(context: Context) {
     }
 
     fun configure(speed: Float, pitch: Float, voiceName: String) {
+        aiSpeed = speed
         tts.setSpeechRate(speed)
         tts.setPitch(pitch)
         val selected = tts.voices.orEmpty().firstOrNull { it.name == voiceName } ?: defaultVoice
@@ -435,12 +448,78 @@ internal class QueueingTtsHelper(context: Context) {
     }
 
     fun speakQueued(text: String) {
-        if (!ready.get() || closed) return
+        if (closed) return
+
+        if (voicePrefs.getBoolean("ai_voice_enabled", false)) {
+            val id = UUID.randomUUID().toString()
+            utteranceTexts[id] = text
+            aiQueue.addLast(id)
+            startAiQueue()
+            return
+        }
+
+        if (!ready.get()) return
         val id = UUID.randomUUID().toString()
         utteranceTexts[id] = text
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.ERROR) {
             utteranceTexts.remove(id)
             error("Text-to-speech rejected the response")
+        }
+    }
+
+    private fun startAiQueue() {
+        if (aiJob?.isActive == true) return
+
+        aiJob = aiScope.launch {
+            while (aiQueue.isNotEmpty()) {
+                val id = aiQueue.removeFirst()
+                val text = utteranceTexts[id] ?: continue
+
+                currentId = id
+                onCurrentSpeechChanged?.invoke(text)
+
+                val success = try {
+                    AiVoiceClient.speak(
+                        SecureKeyStore(appContext).load(),
+                        text,
+                        voicePrefs.getString(
+                            "ai_voice_name", "marin"
+                        ) ?: "marin",
+                        voicePrefs.getString(
+                            "ai_voice_style",
+                            "Speak calmly and naturally."
+                        ).orEmpty(),
+                        aiSpeed
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+
+                if (!success &&
+                    voicePrefs.getBoolean("ai_voice_fallback", true) &&
+                    ready.get()
+                ) {
+                    val result = tts.speak(
+                        text, TextToSpeech.QUEUE_ADD, null, id
+                    )
+
+                    if (result != TextToSpeech.ERROR) {
+                        withTimeoutOrNull(60000L) {
+                            while (utteranceTexts.containsKey(id)) {
+                                delay(50L)
+                            }
+                        }
+                    }
+                }
+
+                utteranceTexts.remove(id)
+                if (currentId == id) {
+                    currentId = null
+                    onCurrentSpeechChanged?.invoke("")
+                }
+            }
         }
     }
 
@@ -454,6 +533,9 @@ internal class QueueingTtsHelper(context: Context) {
     } ?: false
 
     fun stopSpeaking() {
+        aiJob?.cancel()
+        aiJob = null
+        aiQueue.clear()
         utteranceTexts.clear()
         currentId = null
         if (!closed && ready.get()) tts.stop()
@@ -462,6 +544,7 @@ internal class QueueingTtsHelper(context: Context) {
 
     fun shutdown() {
         stopSpeaking()
+        aiScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         closed = true
         ready.set(false)
         tts.shutdown()

@@ -153,6 +153,23 @@ fun AppScreen() {
     var voiceName by remember { mutableStateOf(prefs.getString("voice", "").orEmpty()) }
     var voices by remember { mutableStateOf(emptyList<String>()) }
     var voiceMenuOpen by remember { mutableStateOf(false) }
+
+    var aiVoice by remember {
+        mutableStateOf(prefs.getBoolean("ai_voice_enabled", false))
+    }
+    var aiVoiceName by remember {
+        mutableStateOf(prefs.getString("ai_voice_name", "marin") ?: "marin")
+    }
+    var aiVoiceStyle by remember {
+        mutableStateOf(prefs.getString(
+            "ai_voice_style", "Speak calmly and naturally."
+        ).orEmpty())
+    }
+    var aiFallback by remember {
+        mutableStateOf(prefs.getBoolean("ai_voice_fallback", true))
+    }
+    var aiMenu by remember { mutableStateOf(false) }
+
     var rotationMenuOpen by remember { mutableStateOf(false) }
     var imageRotation by remember { mutableStateOf(prefs.getInt("image_rotation", 90)) }
     val cameraResolutions = listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
@@ -313,6 +330,84 @@ fun AppScreen() {
             IntegerSetting("Context memory (previous responses)", memoryCount, 0, 10, 1, !running) {
                 memoryCount = it; prefs.edit().putInt("memory", it).apply()
             }
+            Text("Voice engine", style = MaterialTheme.typography.titleMedium)
+
+            ToggleSetting("Natural AI voice", aiVoice, !running) {
+                voicePreview.stopSpeaking()
+                aiVoice = it
+                prefs.edit().putBoolean("ai_voice_enabled", it).apply()
+            }
+
+            if (aiVoice) {
+                Text(
+                    "AI-generated speech. Additional OpenAI API charges apply.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                Button(
+                    onClick = { aiMenu = true },
+                    enabled = !running,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("AI voice: $aiVoiceName") }
+
+                DropdownMenu(
+                    expanded = aiMenu,
+                    onDismissRequest = { aiMenu = false }
+                ) {
+                    AiVoiceClient.voices.forEach { name ->
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            onClick = {
+                                aiVoiceName = name
+                                prefs.edit().putString("ai_voice_name", name).apply()
+                                aiMenu = false
+                            }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = aiVoiceStyle,
+                    onValueChange = {
+                        aiVoiceStyle = it.take(1500)
+                        prefs.edit().putString("ai_voice_style", aiVoiceStyle).apply()
+                    },
+                    enabled = !running,
+                    label = { Text("Voice instructions") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                ToggleSetting("Android voice fallback", aiFallback, !running) {
+                    aiFallback = it
+                    prefs.edit().putBoolean("ai_voice_fallback", it).apply()
+                }
+
+                Text(
+                    "Save your API key before previewing. Pitch applies to Android speech only.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            OutlinedButton(
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    scope.launch {
+                        if (voicePreview.awaitReady()) {
+                            voicePreview.stopSpeaking()
+                            voicePreview.configure(speechSpeed, speechPitch, voiceName)
+                            voicePreview.speakQueued(
+                                "Hello. This is Monologue. Your world, with a different perspective."
+                            )
+                        }
+                    }
+                }
+            ) { Text("Preview voice") }
+
+            TextButton(
+                onClick = { voicePreview.stopSpeaking() }
+            ) { Text("Stop preview") }
+
             Text("Speech speed: ${String.format(Locale.US, "%.1f", speechSpeed)}x")
             Slider(value = speechSpeed, onValueChange = {
                 speechSpeed = it; prefs.edit().putFloat("speed", it).apply()
@@ -412,6 +507,9 @@ fun AppScreen() {
                     TextButton(onClick = {
                 captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
                 speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
+                aiVoice = false; aiVoiceName = "marin"
+                aiVoiceStyle = "Speak calmly and naturally."
+                aiFallback = true
                 onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
                 cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000; batterySaver = false
                 prefs.edit().clear().apply()
