@@ -68,10 +68,10 @@ internal data class VibeExperience(
             val prompt = j.getString("prompt").trim()
 
             require(name.isNotEmpty() && name.length <= 60)
-            require(prompt.isNotEmpty() && prompt.length <= 6000)
+            require(prompt.isNotEmpty() && prompt.length <= 48000)
 
             val a = j.optJSONArray("controls") ?: JSONArray()
-            require(a.length() <= 8)
+            require(a.length() <= 64)
 
             val controls = (0 until a.length()).map { i ->
                 val c = a.getJSONObject(i)
@@ -104,39 +104,210 @@ internal data class VibeExperience(
     }
 }
 
+
+internal fun combineExperiences(
+    modes: List<VibeExperience>,
+    name: String,
+    id: String = UUID.randomUUID().toString()
+): VibeExperience {
+    require(modes.isNotEmpty())
+    require(modes.size <= 8) {
+        "Select a maximum of eight experiences"
+    }
+
+    val controls = modes.flatMapIndexed { index, mode ->
+        mode.controls.map { control ->
+            control.copy(
+                label = (
+                    "${index + 1}. ${mode.name.take(35)} / " +
+                    control.label
+                ).take(80)
+            )
+        }
+    }
+
+    require(controls.size <= 64) {
+        "Combined experiences exceed 64 controls"
+    }
+
+    val combinedPrompt = buildString {
+        append(
+            "Combine the following abilities into one coherent " +
+            "visual commentary response. Use abilities relevant " +
+            "to the current scene. Avoid duplicate commentary. " +
+            "Resolve competing instructions sensibly. " +
+            "Do not invent observations or claim access to " +
+            "unavailable sensors, services or tools.\n\n"
+        )
+
+        modes.forEachIndexed { index, mode ->
+            append("Ability ${index + 1}: ${mode.name}\n")
+            append(mode.prompt)
+            append("\n\n")
+        }
+
+        append(
+            "Custom control names are prefixed with the " +
+            "corresponding ability number."
+        )
+    }
+
+    require(combinedPrompt.length <= 48000) {
+        "Combined instructions are too large"
+    }
+
+    return VibeExperience(
+        id = id,
+        name = name.take(60),
+        prompt = combinedPrompt,
+
+        // Use the slowest capture delay to limit API costs.
+        interval = modes.maxOf { it.interval },
+
+        // Use the longest requested response allowance.
+        words = modes.maxOf { it.words },
+
+        // Skip unchanged scenes only if every mode permits it.
+        onlyChanged = modes.all { it.onlyChanged },
+
+        controls = controls
+    )
+}
+
 internal class VibeStore(context: Context) {
     private val prefs = context.getSharedPreferences(
         "monologue_vibe", Context.MODE_PRIVATE
     )
 
     fun all(): List<VibeExperience> = runCatching {
-        val a = JSONArray(
+        val array = JSONArray(
             prefs.getString("experiences", "[]") ?: "[]"
         )
 
-        (0 until a.length()).mapNotNull {
+        (0 until array.length()).mapNotNull { index ->
             runCatching {
-                VibeExperience.parse(a.getJSONObject(it))
+                VibeExperience.parse(
+                    array.getJSONObject(index)
+                )
             }.getOrNull()
         }
     }.getOrDefault(emptyList())
 
-    fun active(): VibeExperience? =
-        all().firstOrNull {
-            it.id == prefs.getString("active", "")
+    private fun readIds(key: String): List<String> =
+        runCatching {
+            val array = JSONArray(
+                prefs.getString(key, "[]") ?: "[]"
+            )
+            (0 until array.length()).map {
+                array.getString(it)
+            }.distinct()
+        }.getOrDefault(emptyList())
+
+    private fun encodeIds(ids: List<String>): String {
+        val array = JSONArray()
+        ids.forEach { array.put(it) }
+        return array.toString()
+    }
+
+    fun activeIds(): List<String> {
+        val ids = if (prefs.contains("active_ids")) {
+            readIds("active_ids")
+        } else {
+            // Migrate existing single-experience installations.
+            listOfNotNull(
+                prefs.getString("active", null)
+                    ?.takeIf { it.isNotBlank() }
+            )
         }
 
+        val valid = all().map { it.id }.toSet()
+        return ids.filter { it in valid }.take(8)
+    }
+
+    fun activeModes(): List<VibeExperience> {
+        val modes = all()
+        return activeIds().mapNotNull { id ->
+            modes.firstOrNull { it.id == id }
+        }
+    }
+
+    fun active(): VibeExperience? {
+        val modes = activeModes()
+
+        return when (modes.size) {
+            0 -> null
+            1 -> modes.first()
+            else -> combineExperiences(
+                modes,
+                "${modes.size} stacked experiences",
+                "active_stack"
+            )
+        }
+    }
+
     fun activate(id: String?) {
-        prefs.edit().putString("active", id ?: "").apply()
+        activateMany(listOfNotNull(id))
+    }
+
+    fun activateMany(ids: List<String>) {
+        val distinct = ids.distinct()
+
+        require(distinct.size <= 8) {
+            "A maximum of eight experiences can be active"
+        }
+
+        val modes = all()
+        val selected = distinct.map { id ->
+            modes.firstOrNull { it.id == id }
+                ?: error("Experience not found")
+        }
+
+        // Validate the combined configuration before saving.
+        if (selected.size > 1) {
+            combineExperiences(selected, "Validation")
+        }
+
+        val previous = activeIds()
+
+        if (previous == distinct) return
+
+        prefs.edit()
+            .putString(
+                "previous_active_ids",
+                encodeIds(previous)
+            )
+            .putString("active_ids", encodeIds(distinct))
+            .remove("active")
+            .apply()
+    }
+
+    fun undoActivation() {
+        val valid = all().map { it.id }.toSet()
+
+        activateMany(
+            readIds("previous_active_ids")
+                .filter { it in valid }
+        )
     }
 
     fun save(mode: VibeExperience) {
+        // Validate persisted configuration.
+        VibeExperience.parse(mode.json())
+
         val modes = all().filterNot {
             it.id == mode.id
         } + mode
 
         require(modes.size <= 50) {
             "Maximum 50 saved experiences"
+        }
+
+        val active = activeIds().mapNotNull { id ->
+            modes.firstOrNull { it.id == id }
+        }
+
+        if (active.size > 1) {
+            combineExperiences(active, "Validation")
         }
 
         val array = JSONArray()
@@ -148,7 +319,7 @@ internal class VibeStore(context: Context) {
     }
 
     fun delete(id: String) {
-        if (active()?.id == id) activate(null)
+        activateMany(activeIds().filterNot { it == id })
 
         val array = JSONArray()
 
@@ -156,9 +327,9 @@ internal class VibeStore(context: Context) {
             array.put(it.json())
         }
 
-        prefs.edit().putString(
-            "experiences", array.toString()
-        ).apply()
+        prefs.edit()
+            .putString("experiences", array.toString())
+            .apply()
     }
 }
 
@@ -302,8 +473,20 @@ internal fun VibeCodeScreen(
     var saved by remember { mutableStateOf(store.all()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var previousId by remember {
-        mutableStateOf(store.active()?.id)
+    var selectedIds by remember {
+        mutableStateOf(store.activeIds())
+    }
+
+    var mergeName by remember {
+        mutableStateOf("")
+    }
+
+    var showMerge by remember {
+        mutableStateOf(false)
+    }
+
+    var deleteCandidate by remember {
+        mutableStateOf<VibeExperience?>(null)
     }
 
     DisposableEffect(engine) {
@@ -464,10 +647,10 @@ internal fun VibeCodeScreen(
                     enabled = !running && !busy,
                     onClick = {
                         try {
-                            previousId = store.active()?.id
                             store.save(mode)
                             store.activate(mode.id)
-                            onActivate(mode)
+                            selectedIds = store.activeIds()
+                            onActivate(store.active())
                             saved = store.all()
                             message = "Experience activated"
                             draft = null
@@ -477,6 +660,23 @@ internal fun VibeCodeScreen(
                         }
                     }
                 ) { Text("Save and activate") }
+
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !running && !busy,
+                    onClick = {
+                        try {
+                            store.save(mode)
+                            saved = store.all()
+                            onActivate(store.active())
+                            draft = null
+                            request = ""
+                            message = "Experience saved"
+                        } catch (e: Exception) {
+                            message = e.message ?: "Save failed"
+                        }
+                    }
+                ) { Text("Save to library") }
 
                 OutlinedButton(
                     onClick = { draft = null },
@@ -491,36 +691,81 @@ internal fun VibeCodeScreen(
         style = MaterialTheme.typography.titleLarge
     )
 
+
+    Text(
+        "Active: " + store.activeModes()
+            .joinToString(", ") { it.name }
+            .ifBlank { "Standard" },
+        style = MaterialTheme.typography.bodyMedium
+    )
+
+    Text(
+        "Select experiences to stack or merge.",
+        style = MaterialTheme.typography.bodySmall
+    )
+
     saved.forEach { mode ->
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text(
-                    mode.name,
-                    style = MaterialTheme.typography.titleMedium
-                )
+            Column(
+                Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            mode.name,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+
+                        Text(
+                            "${mode.controls.size} custom controls",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        if (mode.id in store.activeIds()) {
+                            Text(
+                                "Active",
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Checkbox(
+                        checked = mode.id in selectedIds,
+                        enabled = !busy && !running,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                if (selectedIds.size < 8) {
+                                    selectedIds =
+                                        selectedIds + mode.id
+                                } else {
+                                    message =
+                                        "Maximum eight experiences"
+                                }
+                            } else {
+                                selectedIds =
+                                    selectedIds - mode.id
+                            }
+                        }
+                    )
+                }
 
                 Row {
                     TextButton(
                         enabled = !running && !busy,
                         onClick = {
-                            previousId = store.active()?.id
-                            store.activate(mode.id)
-                            onActivate(mode)
-                            message = "${mode.name} activated"
+                            draft = mode
+                            request = ""
+                            message =
+                                "Editing ${mode.name}. " +
+                                "Adjust controls or describe a refinement."
                         }
-                    ) { Text("Activate") }
-
-                    TextButton(
-                        enabled = !busy,
-                        onClick = { draft = mode }
-                    ) { Text("Edit") }
+                    ) { Text("Modify") }
 
                     TextButton(
                         enabled = !running && !busy,
                         onClick = {
-                            store.delete(mode.id)
-                            saved = store.all()
-                            onActivate(store.active())
+                            deleteCandidate = mode
                         }
                     ) { Text("Delete") }
                 }
@@ -528,17 +773,183 @@ internal fun VibeCodeScreen(
         }
     }
 
+    Text("${selectedIds.size} experiences selected")
+
+    Button(
+        modifier = Modifier.fillMaxWidth(),
+        enabled = selectedIds.isNotEmpty() &&
+            !running && !busy,
+        onClick = {
+            try {
+                store.activateMany(selectedIds)
+                onActivate(store.active())
+                message =
+                    "${selectedIds.size} experiences activated"
+            } catch (e: Exception) {
+                message = e.message ?: "Activation failed"
+            }
+        }
+    ) {
+        Text(
+            if (selectedIds.size > 1)
+                "Stack selected experiences"
+            else "Activate selected experience"
+        )
+    }
+
+    OutlinedButton(
+        modifier = Modifier.fillMaxWidth(),
+        enabled = selectedIds.size >= 2 &&
+            !running && !busy,
+        onClick = {
+            mergeName = ""
+            showMerge = true
+        }
+    ) { Text("Merge selected experiences") }
+
+    if (showMerge) {
+        AlertDialog(
+            onDismissRequest = {
+                showMerge = false
+            },
+            title = {
+                Text("Merge experiences")
+            },
+            text = {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Create a new experience while retaining " +
+                        "the original experiences."
+                    )
+
+                    selectedIds.forEach { id ->
+                        saved.firstOrNull {
+                            it.id == id
+                        }?.let {
+                            Text("- ${it.name}")
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = mergeName,
+                        onValueChange = {
+                            mergeName = it.take(60)
+                        },
+                        label = {
+                            Text("Combined experience name")
+                        },
+                        singleLine = true
+                    )
+
+                    Text(
+                        "The merged experience uses the slowest " +
+                        "capture delay and longest response allowance."
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = mergeName.isNotBlank(),
+                    onClick = {
+                        try {
+                            val modes =
+                                selectedIds.mapNotNull { id ->
+                                    saved.firstOrNull {
+                                        it.id == id
+                                    }
+                                }
+
+                            require(modes.size >= 2)
+
+                            draft = combineExperiences(
+                                modes,
+                                mergeName.trim()
+                            )
+
+                            showMerge = false
+                            request = ""
+
+                            message =
+                                "Merged preview ready. Review " +
+                                "all controls before saving."
+                        } catch (e: Exception) {
+                            message =
+                                e.message ?: "Merge failed"
+                            showMerge = false
+                        }
+                    }
+                ) { Text("Create preview") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showMerge = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    deleteCandidate?.let { mode ->
+        AlertDialog(
+            onDismissRequest = {
+                deleteCandidate = null
+            },
+            title = {
+                Text("Delete ${mode.name}?")
+            },
+            text = {
+                Text(
+                    "This removes the saved experience. " +
+                    "Other experiences remain unchanged."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        try {
+                            store.delete(mode.id)
+                            selectedIds =
+                                selectedIds - mode.id
+                            saved = store.all()
+                            onActivate(store.active())
+                            if (draft?.id == mode.id) {
+                                draft = null
+                            }
+                            message = "Experience deleted"
+                        } catch (e: Exception) {
+                            message =
+                                e.message ?: "Delete failed"
+                        } finally {
+                            deleteCandidate = null
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        deleteCandidate = null
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     OutlinedButton(
         modifier = Modifier.fillMaxWidth(),
         enabled = !running && !busy,
         onClick = {
-            val old = store.all().firstOrNull {
-                it.id == previousId
+            try {
+                store.undoActivation()
+                selectedIds = store.activeIds()
+                onActivate(store.active())
+                message =
+                    "Previous active selection restored"
+            } catch (e: Exception) {
+                message = e.message ?: "Undo failed"
             }
-            previousId = store.active()?.id
-            store.activate(old?.id)
-            onActivate(old)
-            message = "Previous experience restored"
         }
     ) { Text("Undo activation") }
 
@@ -546,8 +957,8 @@ internal fun VibeCodeScreen(
         modifier = Modifier.fillMaxWidth(),
         enabled = !running && !busy,
         onClick = {
-            previousId = store.active()?.id
-            store.activate(null)
+            store.activateMany(emptyList())
+            selectedIds = emptyList()
             onActivate(null)
             message = "Standard experience restored"
         }

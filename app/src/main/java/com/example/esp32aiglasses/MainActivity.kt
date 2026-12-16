@@ -807,8 +807,7 @@ fun AppScreen() {
                 }
             ) { Text("Visit Monologue website") }
 
-            Text(
-                "Monologue 2.0",
+            Text("Monologue 2.1",
                 style = MaterialTheme.typography.bodySmall
             )
         }

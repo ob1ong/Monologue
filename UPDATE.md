@@ -1,3 +1,17 @@
+# Monologue 2.1
+
+- Multiple active experiences.
+- Experience stacking and merging.
+- Custom controls retained when merging.
+- Persistent activation history.
+- Save-only experience management.
+- Delete confirmation.
+- Compatibility with existing Monologue session engine.
+
+Development preview pending testing.
+
+---
+
 # Monologue 2.0 — Development preview
 
 - Added Vibe Code.

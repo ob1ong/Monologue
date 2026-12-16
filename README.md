@@ -1,3 +1,33 @@
+# Monologue 2.1 — Vibe Code Studio
+
+Development preview.
+
+Create, modify, stack and merge custom AI experiences.
+
+- Activate up to eight experiences simultaneously.
+- Combine up to 64 custom sliders and switches.
+- Save merged experiences without deleting their originals.
+- Edit existing experiences.
+- Save experiences without changing the active selection.
+- Restore the previous active selection.
+- Reset to standard Monologue behaviour.
+- Retain the existing OpenAI API key.
+- Share one visual analysis request across stacked experiences.
+
+Stacking combines instructions at session start.
+Merging creates a new editable configuration.
+
+Combined experiences use the longest capture delay,
+the largest response allowance, and only enable
+scene-change filtering if every selected experience enables it.
+
+The existing permanent APK signing configuration is preserved
+if already installed.
+
+Compilation and device testing are required.
+
+---
+
 # Monologue 2.0 — Development preview
 
 Monologue is an open-source, audio-first AI glasses project
