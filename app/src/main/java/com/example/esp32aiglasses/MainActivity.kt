@@ -198,6 +198,8 @@ fun AppScreen() {
     var speechPitch by remember { mutableStateOf(prefs.getFloat("pitch", 1f).coerceIn(0.5f, 2f)) }
     var memoryCount by remember { mutableStateOf(prefs.getInt("memory", MonologueDefaults.MEMORY_COUNT).coerceIn(0, 10)) }
     var onlyChanged by remember { mutableStateOf(prefs.getBoolean("only_changed", MonologueDefaults.ONLY_CHANGED)) }
+    var sceneThreshold by remember { mutableStateOf(prefs.getInt("scene_threshold", MonologueDefaults.SCENE_THRESHOLD).coerceIn(5, 30)) }
+    var maxSceneSilence by remember { mutableStateOf(prefs.getInt("max_scene_silence", MonologueDefaults.MAX_SCENE_SILENCE_SECONDS).coerceIn(10, 120)) }
     var discardOutdated by remember { mutableStateOf(prefs.getBoolean("discard_outdated", false)) }
     var voiceName by remember { mutableStateOf(prefs.getString("voice", "").orEmpty()) }
     var voices by remember { mutableStateOf(emptyList<String>()) }
@@ -326,7 +328,8 @@ fun AppScreen() {
             maxAhead, speechSpeed, speechPitch, memoryCount,
             mode?.onlyChanged ?: onlyChanged, discardOutdated, voiceName,
             imageRotation, imageMirror, cameraResolution, cameraQuality,
-            captureOnce, batterySaver, selectedAddress
+            captureOnce, batterySaver, selectedAddress,
+            sceneThreshold = sceneThreshold, maxSceneSilenceSeconds = maxSceneSilence
         )
 
     fun openTest(mode: VibeExperience?, singleOnly: Boolean, autoRepeat: Boolean? = null) {
@@ -877,6 +880,14 @@ fun AppScreen() {
             ToggleSetting("Only respond to visual changes", onlyChanged, !running) {
                 onlyChanged = it; prefs.edit().putBoolean("only_changed", it).apply()
             }
+            IntegerSetting("Visual-change threshold (lower = more sensitive)", sceneThreshold, 5, 30, 1, !running) {
+                sceneThreshold = it; prefs.edit().putInt("scene_threshold", it).apply()
+            }
+            Text("12 is a balanced starting point. Lower values detect smaller changes but may react to camera noise.", style = MaterialTheme.typography.bodySmall)
+            IntegerSetting("Maximum time between analyses (seconds)", maxSceneSilence, 10, 120, 5, !running) {
+                maxSceneSilence = it; prefs.edit().putInt("max_scene_silence", it).apply()
+            }
+            Text("When visual-change detection is on, force another analysis after this time even if the scene is unchanged, as soon as the response queue allows.", style = MaterialTheme.typography.bodySmall)
             ToggleSetting("Interrupt outdated speech on visual change", discardOutdated, !running) {
                 discardOutdated = it; prefs.edit().putBoolean("discard_outdated", it).apply()
             }
@@ -952,7 +963,9 @@ fun AppScreen() {
                 aiVoice = false; aiVoiceName = "marin"
                 aiVoiceStyle = "Speak calmly and naturally."
                 aiFallback = true
-                onlyChanged = MonologueDefaults.ONLY_CHANGED; discardOutdated = false; imageRotation = 90; imageMirror = true
+                onlyChanged = MonologueDefaults.ONLY_CHANGED
+                sceneThreshold = MonologueDefaults.SCENE_THRESHOLD; maxSceneSilence = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS
+                discardOutdated = false; imageRotation = 90; imageMirror = true
                 cameraResolution = MonologueDefaults.CAMERA_RESOLUTION; cameraQuality = MonologueDefaults.CAMERA_QUALITY
                 phoneCameraMode = false
                 prefs.edit().clear()

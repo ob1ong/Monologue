@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +35,9 @@ internal data class SessionConfig(
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
     val speechSpeed: Float, val speechPitch: Float, val memoryCount: Int,
     val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
-    val cameraResolution: String = MonologueDefaults.CAMERA_RESOLUTION, val cameraQuality: Int = MonologueDefaults.CAMERA_QUALITY, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = ""
+    val cameraResolution: String = MonologueDefaults.CAMERA_RESOLUTION, val cameraQuality: Int = MonologueDefaults.CAMERA_QUALITY, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = "",
+    val sceneThreshold: Int = MonologueDefaults.SCENE_THRESHOLD,
+    val maxSceneSilenceSeconds: Int = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS
 )
 
 internal data class ObservationEntry(
@@ -174,6 +177,7 @@ class MonologueService : Service() {
             withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver, c.deviceAddress) }
             val history = ArrayDeque<String>()
             var previousScene: IntArray? = null
+            var lastAnalysisAt = SystemClock.elapsedRealtime()
             var failures = 0
             while (currentCoroutineContext().isActive) {
                 status.value = "Waiting for speech backlog..."
@@ -192,10 +196,11 @@ class MonologueService : Service() {
                     if (signature != null) {
                         val scene = signature
                         val prior = previousScene
-                        val changed = prior == null || sceneDifference(prior, scene) >= 20.0
-                        if (c.onlyChanged && !changed) {
-                            status.value = "Scene unchanged"
-                            delay(c.captureInterval * 1000L)
+                        val changed = sceneHasChanged(prior, scene, c.sceneThreshold)
+                        val elapsed = SystemClock.elapsedRealtime() - lastAnalysisAt
+                        if (!c.captureOnce && !shouldAnalyzeScene(c.onlyChanged, changed, elapsed, c.maxSceneSilenceSeconds)) {
+                            status.value = "Scene unchanged — waiting for change or refresh"
+                            delay(c.captureInterval.coerceAtLeast(1) * 1000L)
                             continue
                         }
                         if (c.discardOutdated && prior != null && changed) {
@@ -210,6 +215,7 @@ class MonologueService : Service() {
                         client.analyzeImage(c.apiKey, instruction, processed, c.responseWords)
                     }
                     currentCoroutineContext().ensureActive()
+                    lastAnalysisAt = SystemClock.elapsedRealtime()
                     if (signature != null) {
                         previousScene = signature
                     }

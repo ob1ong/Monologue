@@ -10,7 +10,9 @@ internal object MonologueDefaults {
     const val MEMORY_COUNT = 3
     const val ONLY_CHANGED = true
     const val CAMERA_RESOLUTION = "VGA"
-    const val CAMERA_QUALITY = 15
+    const val CAMERA_QUALITY = 10
+    const val SCENE_THRESHOLD = 12
+    const val MAX_SCENE_SILENCE_SECONDS = 25
 }
 
 // Pending includes the response currently playing. Reserve a slot before fetching.
@@ -33,6 +35,20 @@ internal fun sceneDifference(a: IntArray, b: IntArray): Double {
     return a.indices.sumOf { abs(a[it] - b[it]) }.toDouble() / a.size
 }
 
+
+// Compare with the last successfully analysed frame, not the last skipped frame.
+internal fun sceneHasChanged(previous: IntArray?, current: IntArray, threshold: Int): Boolean =
+    previous == null || sceneDifference(previous, current) >= threshold.coerceIn(5, 30).toDouble()
+
+// Force another analysis periodically even if the image has not changed.
+// A refresh is not a scene change and should not interrupt speech or erase memory.
+internal fun shouldAnalyzeScene(
+    onlyChanged: Boolean,
+    changed: Boolean,
+    elapsedSinceAnalysisMs: Long,
+    maxSilenceSeconds: Int
+): Boolean = !onlyChanged || changed ||
+    elapsedSinceAnalysisMs >= maxSilenceSeconds.coerceIn(10, 120) * 1000L
 
 // Illustrative model only: currents and cycle times are assumptions, not measurements.
 // Wi-Fi and camera stay on between captures, so longer intervals do not imply deep sleep.

@@ -21,4 +21,8 @@
 
 ### Standard-mode defaults
 
-New installs and reset-to-defaults now use VGA (640 × 480), JPEG compression 15, capture interval 0 seconds, 15 target words, one buffered response, three-response context, and visual-change detection on. Previous explicitly saved values are retained on upgrade. Vibe settings continue to override the corresponding standard settings. Existing power preferences remain preserved by Reset to defaults. These defaults are a starting point for device testing, not benchmarked performance.
+New installs and reset-to-defaults now use VGA (640 × 480), JPEG compression 10, capture interval 0 seconds, 15 target words, one buffered response, three-response context, and visual-change detection on. Previous explicitly saved values are retained on upgrade. Vibe settings continue to override the corresponding standard settings. Existing power preferences remain preserved by Reset to defaults. These defaults are a starting point for device testing, not benchmarked performance.
+
+### Visual-change sensitivity
+
+Visual-change filtering is enabled by default with a threshold of 12 (previously fixed at 20). Adjust from 5 to 30. A configurable 25-second maximum analysis gap (10–120 seconds) forces an occasional fresh analysis even in an unchanged scene when the capture queue permits. Both glasses and continuous phone testing use the same gate. Capture Once is never suppressed. Existing saved settings are respected; reset to defaults to adopt the new values. The thresholds are not hardware-benchmarked.

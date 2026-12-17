@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -154,6 +155,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         val task = scope.launch(start = CoroutineStart.LAZY) {
             val history = ArrayDeque<String>()
             var previous: IntArray? = null
+            var lastAnalysisAt = SystemClock.elapsedRealtime()
             response = ""
             try {
                 check(speaker.awaitReady()) { "Speech engine is not available" }
@@ -191,9 +193,10 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                     } else null
                     if (signature != null) {
                         val prior = previous
-                        val changed = prior == null || sceneDifference(prior, signature) >= 20.0
-                        if (config.onlyChanged && !changed) {
-                            message = "Scene unchanged"
+                        val changed = sceneHasChanged(prior, signature, config.sceneThreshold)
+                        val elapsed = SystemClock.elapsedRealtime() - lastAnalysisAt
+                        if (!shouldAnalyzeScene(config.onlyChanged, changed, elapsed, config.maxSceneSilenceSeconds)) {
+                            message = "Scene unchanged — waiting for change or refresh"
                             delay(config.captureInterval.coerceAtLeast(1) * 1000L)
                             continue
                         }
@@ -205,6 +208,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                         client.analyzeImage(config.apiKey, prompt, image, config.responseWords)
                     }
                     currentCoroutineContext().ensureActive()
+                    lastAnalysisAt = SystemClock.elapsedRealtime()
                     previous = signature
                     response = text
                     if (config.memoryCount > 0) {
