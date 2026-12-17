@@ -190,13 +190,13 @@ fun AppScreen() {
     val prefs = remember { context.getSharedPreferences("monologue_settings", Context.MODE_PRIVATE) }
     var phoneCameraMode by remember { mutableStateOf(prefs.getBoolean("phone_camera_test_mode", false)) }
     var prompt by remember { mutableStateOf(prefs.getString("prompt", "").orEmpty()) }
-    var captureInterval by remember { mutableStateOf(prefs.getInt("interval", 1).coerceIn(0, 60)) }
-    var responseWords by remember { mutableStateOf(prefs.getInt("words", 25).coerceIn(10, 100)) }
-    var maxAhead by remember { mutableStateOf(prefs.getInt("ahead", 2).coerceIn(0, 5)) }
+    var captureInterval by remember { mutableStateOf(prefs.getInt("interval", MonologueDefaults.CAPTURE_INTERVAL).coerceIn(0, 60)) }
+    var responseWords by remember { mutableStateOf(prefs.getInt("words", MonologueDefaults.RESPONSE_WORDS).coerceIn(10, 100)) }
+    var maxAhead by remember { mutableStateOf(prefs.getInt("ahead", MonologueDefaults.MAX_AHEAD).coerceIn(0, 5)) }
     var speechSpeed by remember { mutableStateOf(prefs.getFloat("speed", 1f).coerceIn(0.5f, 2f)) }
     var speechPitch by remember { mutableStateOf(prefs.getFloat("pitch", 1f).coerceIn(0.5f, 2f)) }
-    var memoryCount by remember { mutableStateOf(prefs.getInt("memory", 0).coerceIn(0, 10)) }
-    var onlyChanged by remember { mutableStateOf(prefs.getBoolean("only_changed", false)) }
+    var memoryCount by remember { mutableStateOf(prefs.getInt("memory", MonologueDefaults.MEMORY_COUNT).coerceIn(0, 10)) }
+    var onlyChanged by remember { mutableStateOf(prefs.getBoolean("only_changed", MonologueDefaults.ONLY_CHANGED)) }
     var discardOutdated by remember { mutableStateOf(prefs.getBoolean("discard_outdated", false)) }
     var voiceName by remember { mutableStateOf(prefs.getString("voice", "").orEmpty()) }
     var voices by remember { mutableStateOf(emptyList<String>()) }
@@ -222,8 +222,8 @@ fun AppScreen() {
     var imageRotation by remember { mutableStateOf(prefs.getInt("image_rotation", 90)) }
     val cameraResolutions = listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
     val cameraDimensions = listOf("320 × 240", "640 × 480", "800 × 600", "1024 × 768", "1280 × 1024", "1600 × 1200")
-    var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", "QVGA")?.takeIf { it in cameraResolutions } ?: "QVGA") }
-    var cameraQuality by remember { mutableStateOf(prefs.getInt("camera_quality", 10).coerceIn(10, 40)) }
+    var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", MonologueDefaults.CAMERA_RESOLUTION)?.takeIf { it in cameraResolutions } ?: MonologueDefaults.CAMERA_RESOLUTION) }
+    var cameraQuality by remember { mutableStateOf(prefs.getInt("camera_quality", MonologueDefaults.CAMERA_QUALITY).coerceIn(10, 40)) }
     var batterySaver by remember { mutableStateOf(prefs.getBoolean("battery_saver", false)) }
     var batteryCapacity by remember { mutableStateOf(prefs.getInt("battery_capacity", 3000).coerceIn(500, 10000)) }
     var cameraMenuOpen by remember { mutableStateOf(false) }
@@ -948,13 +948,13 @@ fun AppScreen() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                captureInterval = 1; responseWords = 25; maxAhead = 2; memoryCount = 0
+                captureInterval = MonologueDefaults.CAPTURE_INTERVAL; responseWords = MonologueDefaults.RESPONSE_WORDS; maxAhead = MonologueDefaults.MAX_AHEAD; memoryCount = MonologueDefaults.MEMORY_COUNT
                 speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
                 aiVoice = false; aiVoiceName = "marin"
                 aiVoiceStyle = "Speak calmly and naturally."
                 aiFallback = true
-                onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
-                cameraResolution = "QVGA"; cameraQuality = 10
+                onlyChanged = MonologueDefaults.ONLY_CHANGED; discardOutdated = false; imageRotation = 90; imageMirror = true
+                cameraResolution = MonologueDefaults.CAMERA_RESOLUTION; cameraQuality = MonologueDefaults.CAMERA_QUALITY
                 phoneCameraMode = false
                 prefs.edit().clear()
                     .putInt("battery_capacity", batteryCapacity)

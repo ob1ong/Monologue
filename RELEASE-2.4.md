@@ -18,3 +18,7 @@
 - Settings has a persistent opt-in phone camera test mode. With it enabled, the normal Home Start Monologue and Capture Once buttons and Vibe tests select the rear camera instead of the glasses, with no extra Home test button. It provides live preview and sequential single/repeating image commentary with no glasses required. It stops on close or backgrounding and requires camera permission and the existing OpenAI key. Test results are not persisted.
 - CameraX 1.4.2 binds the rear camera to the visible activity. Phone tests use preview frames with automatic orientation, not glasses-specific rotation or compression. No microphone or foreground camera service is added.
 - Normal glasses sessions retain their existing foreground service, power settings and queue.
+
+### Standard-mode defaults
+
+New installs and reset-to-defaults now use VGA (640 × 480), JPEG compression 15, capture interval 0 seconds, 15 target words, one buffered response, three-response context, and visual-change detection on. Previous explicitly saved values are retained on upgrade. Vibe settings continue to override the corresponding standard settings. Existing power preferences remain preserved by Reset to defaults. These defaults are a starting point for device testing, not benchmarked performance.

@@ -2,6 +2,17 @@ package com.example.esp32aiglasses
 
 import kotlin.math.abs
 
+// Standard-mode factory defaults; saved user preferences and Vibe overrides win.
+internal object MonologueDefaults {
+    const val CAPTURE_INTERVAL = 0
+    const val RESPONSE_WORDS = 15
+    const val MAX_AHEAD = 1
+    const val MEMORY_COUNT = 3
+    const val ONLY_CHANGED = true
+    const val CAMERA_RESOLUTION = "VGA"
+    const val CAMERA_QUALITY = 15
+}
+
 // Pending includes the response currently playing. Reserve a slot before fetching.
 internal fun hasResponseSlot(pending: Int, ahead: Int): Boolean = pending < ahead.coerceIn(0, 5) + 1
 
