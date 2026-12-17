@@ -134,6 +134,7 @@ fun AppScreen() {
     val voicePreview = remember { QueueingTtsHelper(context.applicationContext) }
     val homeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
+    val deviceScrollState = rememberScrollState()
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
     val keyStore = remember { SecureKeyStore(context) }
@@ -141,7 +142,7 @@ fun AppScreen() {
     var apiKey by remember { mutableStateOf(keyStore.load()) }
     var keyStatus by remember { mutableStateOf("") }
     var showVibe by rememberSaveable { mutableStateOf(false) }
-    var showDevice by rememberSaveable { mutableStateOf(true) }
+    var showDevice by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var activeVibe by remember { mutableStateOf(vibeStore.active()) }
     var wifiSsid by remember { mutableStateOf("") }
@@ -285,7 +286,10 @@ fun AppScreen() {
         }
     }
 
-    BackHandler(enabled = showSettings || showVibe) {
+    BackHandler(enabled = showSettings || showVibe || showDevice) {
+        showDevice = false
+        renameDialog = false
+        idleMenu = false
         voiceMenuOpen = false
         rotationMenuOpen = false
         cameraMenuOpen = false
@@ -302,12 +306,17 @@ fun AppScreen() {
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(if (showSettings) settingsScrollState else homeScrollState)
+            .verticalScroll(when {
+                showDevice -> deviceScrollState
+                showSettings -> settingsScrollState
+                else -> homeScrollState
+            })
             .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             when {
+                showDevice -> "Device setup"
                 showVibe -> "Vibe Code"
                 showSettings -> "Settings"
                 else -> "monologue."
@@ -315,11 +324,14 @@ fun AppScreen() {
             style = MaterialTheme.typography.headlineLarge,
             color = Color.White
         )
-        if (showSettings || showVibe) {
+        if (showSettings || showVibe || showDevice) {
             OutlinedButton(
                 onClick = {
                     showSettings = false
                     showVibe = false
+                    showDevice = false
+                    renameDialog = false
+                    idleMenu = false
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Back to home") }
@@ -349,6 +361,215 @@ fun AppScreen() {
             VibeCodeScreen(apiKey, vibeStore, running) {
                 activeVibe = it
             }
+        } else if (showDevice) {
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (selectedAddress.isBlank()) "No glasses selected" else selectedName, style = MaterialTheme.typography.titleLarge)
+                    if (selectedAddress.isNotBlank()) Text(selectedAddress, style = MaterialTheme.typography.bodySmall)
+                    val connectionText = when {
+                        connectionBusy -> "Connecting / configuring..."
+                        bleConnected && captureUrl.isNotBlank() -> "Connected — camera ready"
+                        bleConnected -> "Bluetooth connected — Wi-Fi setup required"
+                        else -> "Offline — press BOOT or RESET"
+                    }
+                    Text(connectionText, color = if (bleConnected && captureUrl.isNotBlank()) Color(0xFF4ADE80) else Color.White)
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Button(onClick = {
+                autoReconnect = false
+                connectionBusy = true
+                connectionJob = scope.launch {
+                    try {
+                        devices = bleManager.scanGlasses()
+                        status = if (devices.isNullOrEmpty()) "No glasses found. Press BOOT or RESET." else "Select your glasses"
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        status = "Scan failed: ${e.message}"
+                    } finally { connectionBusy = false; connectionJob = null; autoReconnect = true }
+                }
+            }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) {
+                Text(if (selectedAddress.isBlank()) "Find glasses" else "Switch glasses")
+            }
+            devices?.let { available ->
+                available.forEach { device ->
+                    OutlinedButton(onClick = {
+                        devices = null
+                        autoReconnect = false
+                        bleManager.disconnect()
+                        captureUrl = ""
+                        selectedAddress = device.address
+                        selectedName = device.name
+                        devicePrefs.edit().putString("address", selectedAddress).putString("name", selectedName).apply()
+                        connectionBusy = true
+                        connectionJob = scope.launch {
+                            try { connectSelected() }
+                            catch (e: Exception) {
+                                if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                                status = "Connection failed: ${e.message}"
+                            } finally { connectionBusy = false; connectionJob = null; autoReconnect = true }
+                        }
+                    }, enabled = !connectionBusy && !running, modifier = Modifier.fillMaxWidth()) {
+                        Text("${device.name} · ${device.address.takeLast(8)} · ${device.rssi} dBm")
+                    }
+                }
+                TextButton(onClick = { devices = null }) { Text("Close") }
+            }
+            if (selectedAddress.isNotBlank()) {
+                if (!bleConnected && !autoReconnect) OutlinedButton(onClick = { autoReconnect = true }, enabled = !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
+                OutlinedButton(onClick = { renameText = selectedName; renameDialog = true },
+                    enabled = bleConnected && !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Rename glasses") }
+                OutlinedButton(onClick = {
+                    autoReconnect = false
+                    bleManager.disconnect()
+                    captureUrl = ""
+                    selectedAddress = ""; selectedName = ""
+                    devicePrefs.edit().remove("address").remove("name").apply()
+                    status = "Glasses forgotten"
+                }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Forget glasses") }
+            }
+            if (renameDialog) AlertDialog(
+                onDismissRequest = { renameDialog = false },
+                title = { Text("Rename glasses") },
+                text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, singleLine = true, label = { Text("Name (up to 24 bytes)") }) },
+                confirmButton = { TextButton(enabled = renameText.isNotBlank() && renameText.trim().toByteArray().size <= 24, onClick = {
+                    renameDialog = false
+                    connectionBusy = true
+                    connectionJob = scope.launch {
+                        try {
+                            bleManager.clearStatusMessages()
+                            bleManager.sendCommand("NAME:${renameText.trim()}")
+                            val reply = withTimeout(4000) {
+                                var msg = bleManager.waitForStatusMessage()
+                                while (msg !in listOf("NAME_OK", "NAME_FAILED")) msg = bleManager.waitForStatusMessage()
+                                msg
+                            }
+                            if (reply != "NAME_OK") error("Name not saved")
+                            selectedName = renameText.trim()
+                            devicePrefs.edit().putString("name", selectedName).apply()
+                            status = "Name saved"
+                        } catch (e: Exception) {
+                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                            status = "Rename failed: ${e.message}"
+                        } finally { connectionBusy = false; connectionJob = null }
+                    }
+                }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { renameDialog = false }) { Text("Cancel") } }
+            )
+            if (connectionBusy && connectionJob != null) TextButton(onClick = { cancelConnection() }) { Text("Cancel connection") }
+            HorizontalDivider(color = Color(0xFF394250))
+            Text("Wi-Fi", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = wifiSsid,
+                onValueChange = { wifiSsid = it },
+                label = { Text("Wi-Fi SSID", color = Color.White) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = darkTextFieldColors()
+            )
+
+            OutlinedTextField(
+                value = wifiPassword,
+                onValueChange = { wifiPassword = it },
+                label = { Text("Wi-Fi Password", color = Color.White) },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                colors = darkTextFieldColors()
+            )
+            Button(
+                onClick = {
+                    connectionBusy = true
+                    connectionJob = scope.launch {
+                        try {
+                            if (wifiSsid.isBlank()) {
+                                status = "Enter Wi-Fi SSID"
+                                return@launch
+                            }
+
+                            connectionBusy = true
+                            captureUrl = ""
+                            bleManager.clearStatusMessages()
+                            delay(300)
+
+                            status = "Sending Wi-Fi to ESP32..."
+                            bleManager.sendCommand("SET_WIFI:${wifiSsid}|${wifiPassword}")
+
+                            // The initial SET_WIFI request was already sent above.
+                            captureUrl = awaitCameraUrl(bleManager, selectedAddress)
+                            status = if (captureUrl.isNotBlank()) "Camera ready" else "Wi-Fi setup failed or timed out"
+                        } catch (e: Exception) {
+                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                            status = "Wi-Fi setup failed: ${e.message}"
+                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
+                    }
+                },
+                enabled = bleConnected && !running && !connectionBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Set Up Glasses Wi-Fi")
+            }
+
+            HorizontalDivider(color = Color(0xFF394250))
+            Text("Press either BOOT or RESET to wake the glasses.", style = MaterialTheme.typography.bodySmall)
+
+            Button(
+                onClick = {
+                    connectionBusy = true
+                    connectionJob = scope.launch {
+                        try {
+                            bleManager.clearStatusMessages()
+                            MonologueService.stop(context)
+                            bleManager.sendCommand("SLEEP")
+                            captureUrl = ""
+                            val ack = withTimeoutOrNull(4000L) {
+                                var reply = bleManager.waitForStatusMessage()
+                                while (reply != "SLEEPING" && reply != "SLEEP_FAILED") {
+                                    reply = bleManager.waitForStatusMessage()
+                                }
+                                reply
+                            }
+                            status = if (ack == "SLEEPING") "Sleep acknowledged; press BOOT or RESET to wake"
+                                else "Sleep not confirmed; check glasses"
+                            bleManager.disconnect()
+                        } catch (e: Exception) {
+                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                            status = "Sleep failed: ${e.message}"
+                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
+                    }
+                },
+                enabled = bleConnected && !running && !connectionBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Sleep Glasses")
+            }
+
+            Button(
+                onClick = {
+                    MonologueService.stop(context)
+                    bleManager.disconnect()
+                    captureUrl = ""
+                    autoReconnect = false
+                    status = "Disconnected"
+                },
+                enabled = !connectionBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = whiteButtonColors()
+            ) {
+                Text("Disconnect")
+            }
+            HorizontalDivider(color = Color(0xFF394250))
+            Text(
+                text = if (captureUrl.isBlank()) {
+                    "Capture URL: not available yet"
+                } else {
+                    "Capture URL: $captureUrl"
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+
         } else if (showSettings) {
             Text("OpenAI", style = MaterialTheme.typography.titleLarge)
 
@@ -553,20 +774,57 @@ fun AppScreen() {
             }
             Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
             Text("Power mode", style = MaterialTheme.typography.titleMedium)
-            Text(if (batterySaver) "Battery saver" else "Normal", style = MaterialTheme.typography.bodyMedium)
             ToggleSetting("Battery saver mode", batterySaver, !running) {
                 batterySaver = it; prefs.edit().putBoolean("battery_saver", it).apply()
             }
-            Text("Both modes capture on demand. Battery saver reduces Wi-Fi power while connected. Applies when the next session starts; no reset required.", style = MaterialTheme.typography.bodySmall)
-            Text("Battery estimate from full charge", style = MaterialTheme.typography.titleMedium)
+            Text("Battery saver reduces Wi-Fi power. Applies at the next session start; no reset required.", style = MaterialTheme.typography.bodySmall)
+            val estimate = estimateBatteryRuntime(
+                batteryCapacity, cameraResolution, cameraQuality,
+                activeVibe?.interval ?: captureInterval, activeVibe?.words ?: responseWords,
+                speechSpeed, maxAhead, false, batterySaver
+            )
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (batterySaver) "Battery saver estimate" else "Normal mode estimate", style = MaterialTheme.typography.titleMedium)
+                    Text(String.format(Locale.US, "%.1f–%.1f hours", estimate.first, estimate.second), style = MaterialTheme.typography.headlineSmall)
+                    Text("Estimated runtime from full charge at $batteryCapacity mAh", style = MaterialTheme.typography.bodySmall)
+                    Text("Illustrative connected-use estimate, not measured battery life. Excludes deep sleep and phone battery.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             IntegerSetting("Battery capacity (mAh)", batteryCapacity, 500, 10000, 250, !running) {
                 batteryCapacity = it; prefs.edit().putInt("battery_capacity", it).apply()
             }
-            val estimate = estimateBatteryRuntime(batteryCapacity, cameraResolution, cameraQuality,
-                captureInterval, responseWords, speechSpeed, maxAhead, false, batterySaver)
-            Text(String.format(Locale.US, "Estimated glasses runtime: %.1f–%.1f hours", estimate.first, estimate.second))
-            Text("Estimate for the selected power mode, with the camera powered between requests. Capture once leaves the glasses awake.", style = MaterialTheme.typography.bodySmall)
-            Text("Illustrative model, not measured battery level. Actual runtime depends on Wi-Fi, camera, battery health and processing delays; phone battery excluded.", style = MaterialTheme.typography.bodySmall)
+            Text("Automatically sleep after inactivity")
+            OutlinedButton(onClick = { idleMenu = true }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (idleMinutes == 0) "Never" else "$idleMinutes minutes")
+            }
+            DropdownMenu(expanded = idleMenu, onDismissRequest = { idleMenu = false }) {
+                listOf(0, 5, 15, 30, 60).forEach { minutes ->
+                    DropdownMenuItem(text = { Text(if (minutes == 0) "Never" else "$minutes minutes") }, onClick = {
+                        idleMenu = false
+                        idleMinutes = minutes
+                        devicePrefs.edit().putInt("idle", minutes).apply()
+                        if (bleConnected) {
+                            connectionBusy = true
+                            connectionJob = scope.launch {
+                                try {
+                                    bleManager.clearStatusMessages()
+                                    bleManager.sendCommand("IDLE:$minutes")
+                                    val reply = withTimeout(4000) {
+                                        var msg = bleManager.waitForStatusMessage()
+                                        while (msg !in listOf("IDLE_OK", "IDLE_FAILED")) msg = bleManager.waitForStatusMessage()
+                                        msg
+                                    }
+                                    status = if (reply == "IDLE_OK") "Automatic sleep updated" else "Glasses rejected timeout"
+                                } catch (e: Exception) {
+                                    if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                                    status = "Timeout update failed: ${e.message}"
+                                } finally { connectionBusy = false; connectionJob = null }
+                            }
+                        }
+                    })
+                }
+            }
             OutlinedButton(
                 onClick = { confirmReset = true },
                 enabled = !running,
@@ -577,7 +835,7 @@ fun AppScreen() {
                 onDismissRequest = { confirmReset = false },
                 title = { Text("Restore defaults?") },
                 text = {
-                    Text("Your API key and saved experiences will be retained.")
+                    Text("Your API key, saved experiences and device power settings will be retained.")
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -587,8 +845,11 @@ fun AppScreen() {
                 aiVoiceStyle = "Speak calmly and naturally."
                 aiFallback = true
                 onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
-                cameraResolution = "QVGA"; cameraQuality = 10; batteryCapacity = 3000; batterySaver = false
-                prefs.edit().clear().apply()
+                cameraResolution = "QVGA"; cameraQuality = 10
+                prefs.edit().clear()
+                    .putInt("battery_capacity", batteryCapacity)
+                    .putBoolean("battery_saver", batterySaver)
+                    .apply()
                 vibeStore.activate(null)
                 activeVibe = null
                 confirmReset = false
@@ -698,10 +959,6 @@ fun AppScreen() {
 
             Spacer(Modifier.height(4.dp))
             HorizontalDivider(color = Color(0xFF394250))
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
             Button(
                 onClick = { startSession(true) },
                 enabled = !running && !connectionBusy,
@@ -710,252 +967,12 @@ fun AppScreen() {
             ) {
                 Text("Capture Once")
             }
-            Text(
-                "Capture Once takes one image and delivers one spoken response, then stops. Glasses remain available until put to sleep or the inactivity timeout expires.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            }
 
             OutlinedButton(
-                onClick = { showDevice = !showDevice },
+                onClick = { showDevice = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    if (showDevice) "Hide device setup"
-                    else "Device setup"
-                )
-            }
-
-            if (showDevice) {
-            OutlinedTextField(
-                value = wifiSsid,
-                onValueChange = { wifiSsid = it },
-                label = { Text("Wi-Fi SSID", color = Color.White) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = darkTextFieldColors()
-            )
-
-            OutlinedTextField(
-                value = wifiPassword,
-                onValueChange = { wifiPassword = it },
-                label = { Text("Wi-Fi Password", color = Color.White) },
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                colors = darkTextFieldColors()
-            )
-
-
-
-            Text(
-                text = if (captureUrl.isBlank()) {
-                    "Capture URL: not available yet"
-                } else {
-                    "Capture URL: $captureUrl"
-                },
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium
-            )
-
-            Text("Status: $status", color = Color.White)
-            Text("Session: $sessionStatus", color = Color.White)
-
-            Text("My glasses", style = MaterialTheme.typography.titleMedium)
-            Text(if (selectedAddress.isBlank()) "No glasses selected" else "$selectedName · $selectedAddress")
-            Button(onClick = {
-                autoReconnect = false
-                connectionBusy = true
-                connectionJob = scope.launch {
-                    try {
-                        devices = bleManager.scanGlasses()
-                        status = if (devices.isNullOrEmpty()) "No glasses found. Press BOOT or RESET." else "Select your glasses"
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        status = "Scan failed: ${e.message}"
-                    } finally { connectionBusy = false; connectionJob = null; autoReconnect = true }
-                }
-            }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) {
-                Text(if (selectedAddress.isBlank()) "Find glasses" else "Switch glasses")
-            }
-            devices?.let { available ->
-                available.forEach { device ->
-                    OutlinedButton(onClick = {
-                        devices = null
-                        autoReconnect = false
-                        bleManager.disconnect()
-                        captureUrl = ""
-                        selectedAddress = device.address
-                        selectedName = device.name
-                        devicePrefs.edit().putString("address", selectedAddress).putString("name", selectedName).apply()
-                        connectionBusy = true
-                        connectionJob = scope.launch {
-                            try { connectSelected() }
-                            catch (e: Exception) {
-                                if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                                status = "Connection failed: ${e.message}"
-                            } finally { connectionBusy = false; connectionJob = null; autoReconnect = true }
-                        }
-                    }, enabled = !connectionBusy && !running, modifier = Modifier.fillMaxWidth()) {
-                        Text("${device.name} · ${device.address.takeLast(8)} · ${device.rssi} dBm")
-                    }
-                }
-                TextButton(onClick = { devices = null }) { Text("Close") }
-            }
-            if (selectedAddress.isNotBlank()) {
-                if (!bleConnected && !autoReconnect) OutlinedButton(onClick = { autoReconnect = true }, enabled = !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
-                OutlinedButton(onClick = { renameText = selectedName; renameDialog = true },
-                    enabled = bleConnected && !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Rename glasses") }
-                OutlinedButton(onClick = {
-                    autoReconnect = false
-                    bleManager.disconnect()
-                    captureUrl = ""
-                    selectedAddress = ""; selectedName = ""
-                    devicePrefs.edit().remove("address").remove("name").apply()
-                    status = "Glasses forgotten"
-                }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) { Text("Forget glasses") }
-            }
-            if (renameDialog) AlertDialog(
-                onDismissRequest = { renameDialog = false },
-                title = { Text("Rename glasses") },
-                text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, singleLine = true, label = { Text("Name (up to 24 bytes)") }) },
-                confirmButton = { TextButton(enabled = renameText.isNotBlank() && renameText.trim().toByteArray().size <= 24, onClick = {
-                    renameDialog = false
-                    connectionBusy = true
-                    connectionJob = scope.launch {
-                        try {
-                            bleManager.clearStatusMessages()
-                            bleManager.sendCommand("NAME:${renameText.trim()}")
-                            val reply = withTimeout(4000) {
-                                var msg = bleManager.waitForStatusMessage()
-                                while (msg !in listOf("NAME_OK", "NAME_FAILED")) msg = bleManager.waitForStatusMessage()
-                                msg
-                            }
-                            if (reply != "NAME_OK") error("Name not saved")
-                            selectedName = renameText.trim()
-                            devicePrefs.edit().putString("name", selectedName).apply()
-                            status = "Name saved"
-                        } catch (e: Exception) {
-                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                            status = "Rename failed: ${e.message}"
-                        } finally { connectionBusy = false; connectionJob = null }
-                    }
-                }) { Text("Save") } },
-                dismissButton = { TextButton(onClick = { renameDialog = false }) { Text("Cancel") } }
-            )
-            if (connectionBusy && connectionJob != null) TextButton(onClick = { cancelConnection() }) { Text("Cancel connection") }
-            Text("Automatically sleep after inactivity")
-            OutlinedButton(onClick = { idleMenu = true }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) {
-                Text(if (idleMinutes == 0) "Never" else "$idleMinutes minutes")
-            }
-            DropdownMenu(expanded = idleMenu, onDismissRequest = { idleMenu = false }) {
-                listOf(0, 5, 15, 30, 60).forEach { minutes ->
-                    DropdownMenuItem(text = { Text(if (minutes == 0) "Never" else "$minutes minutes") }, onClick = {
-                        idleMenu = false
-                        idleMinutes = minutes
-                        devicePrefs.edit().putInt("idle", minutes).apply()
-                        if (bleConnected) {
-                            connectionBusy = true
-                            connectionJob = scope.launch {
-                                try {
-                                    bleManager.clearStatusMessages()
-                                    bleManager.sendCommand("IDLE:$minutes")
-                                    val reply = withTimeout(4000) {
-                                        var msg = bleManager.waitForStatusMessage()
-                                        while (msg !in listOf("IDLE_OK", "IDLE_FAILED")) msg = bleManager.waitForStatusMessage()
-                                        msg
-                                    }
-                                    status = if (reply == "IDLE_OK") "Automatic sleep updated" else "Glasses rejected timeout"
-                                } catch (e: Exception) {
-                                    if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                                    status = "Timeout update failed: ${e.message}"
-                                } finally { connectionBusy = false; connectionJob = null }
-                            }
-                        }
-                    })
-                }
-            }
-            Text("Press either BOOT or RESET to wake the glasses.", style = MaterialTheme.typography.bodySmall)
-
-            Button(
-                onClick = {
-                    connectionBusy = true
-                    connectionJob = scope.launch {
-                        try {
-                            if (wifiSsid.isBlank()) {
-                                status = "Enter Wi-Fi SSID"
-                                return@launch
-                            }
-
-                            connectionBusy = true
-                            captureUrl = ""
-                            bleManager.clearStatusMessages()
-                            delay(300)
-
-                            status = "Sending Wi-Fi to ESP32..."
-                            bleManager.sendCommand("SET_WIFI:${wifiSsid}|${wifiPassword}")
-
-                            // The initial SET_WIFI request was already sent above.
-                            captureUrl = awaitCameraUrl(bleManager, selectedAddress)
-                            status = if (captureUrl.isNotBlank()) "Camera ready" else "Wi-Fi setup failed or timed out"
-                        } catch (e: Exception) {
-                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                            status = "Wi-Fi setup failed: ${e.message}"
-                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
-                    }
-                },
-                enabled = bleConnected && !running && !connectionBusy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Set Up Glasses Wi-Fi")
-            }
-
-            Button(
-                onClick = {
-                    connectionBusy = true
-                    connectionJob = scope.launch {
-                        try {
-                            bleManager.clearStatusMessages()
-                            MonologueService.stop(context)
-                            bleManager.sendCommand("SLEEP")
-                            captureUrl = ""
-                            val ack = withTimeoutOrNull(4000L) {
-                                var reply = bleManager.waitForStatusMessage()
-                                while (reply != "SLEEPING" && reply != "SLEEP_FAILED") {
-                                    reply = bleManager.waitForStatusMessage()
-                                }
-                                reply
-                            }
-                            status = if (ack == "SLEEPING") "Sleep acknowledged; press BOOT or RESET to wake"
-                                else "Sleep not confirmed; check glasses"
-                            bleManager.disconnect()
-                        } catch (e: Exception) {
-                            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                            status = "Sleep failed: ${e.message}"
-                        } finally { if (!cancellingConnection) { connectionBusy = false; connectionJob = null } }
-                    }
-                },
-                enabled = bleConnected && !running && !connectionBusy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Sleep Glasses")
-            }
-
-            Button(
-                onClick = {
-                    MonologueService.stop(context)
-                    bleManager.disconnect()
-                    captureUrl = ""
-                    autoReconnect = false
-                    status = "Disconnected"
-                },
-                enabled = !connectionBusy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Disconnect")
-            }
-
+                Text("Device setup")
             }
 
             Text(

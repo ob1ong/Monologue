@@ -20,4 +20,13 @@ class ResponseSettingsTest {
         assertEquals(0.0, sceneDifference(intArrayOf(10, 20), intArrayOf(10, 20)), 0.001)
         assertEquals(25.0, sceneDifference(intArrayOf(10, 20), intArrayOf(30, 50)), 0.001)
     }
+    @Test fun batterySaverIncreasesPredictedRuntime() {
+        val normal = estimateBatteryRuntime(3000, "QVGA", 10, 1, 25, 1f, 2, false, false)
+        val saver = estimateBatteryRuntime(3000, "QVGA", 10, 1, 25, 1f, 2, false, true)
+        assertTrue(saver.first > normal.first)
+        assertTrue(saver.second > normal.second)
+        val largerBattery = estimateBatteryRuntime(6000, "QVGA", 10, 1, 25, 1f, 2, false, true)
+        assertEquals(saver.first * 2, largerBattery.first, 0.001)
+        assertEquals(saver.second * 2, largerBattery.second, 0.001)
+    }
 }
