@@ -37,6 +37,13 @@ internal data class SessionConfig(
     val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = ""
 )
 
+internal data class ObservationEntry(
+    val text: String,
+    val captureOnce: Boolean,
+    val capturedAt: Long = System.currentTimeMillis(),
+    val id: String = UUID.randomUUID().toString()
+)
+
 class MonologueService : Service() {
     companion object {
         private const val CHANNEL = "monologue_session"
@@ -48,7 +55,7 @@ class MonologueService : Service() {
         internal val running = mutableStateOf(false)
         internal val status = mutableStateOf("Stopped")
         internal val lastResponse = mutableStateOf("")
-        internal val observations = mutableStateOf<List<String>>(emptyList())
+        internal val observations = mutableStateOf<List<ObservationEntry>>(emptyList())
         internal val currentSpeech = mutableStateOf("")
         internal val captureUrl = mutableStateOf("")
 
@@ -209,7 +216,7 @@ class MonologueService : Service() {
                     failures = 0
                     lastResponse.value = text
                     observations.value =
-                        (observations.value + text).takeLast(50)
+                        (observations.value + ObservationEntry(text, c.captureOnce)).takeLast(50)
                     if (c.memoryCount > 0) {
                         history.addLast(text)
                         while (history.size > c.memoryCount) history.removeFirst()

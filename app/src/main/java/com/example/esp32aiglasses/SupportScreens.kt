@@ -1,0 +1,107 @@
+package com.example.esp32aiglasses
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+internal fun ObservationHistory(
+    observations: List<ObservationEntry>,
+    running: Boolean,
+    onCopy: (ObservationEntry) -> Unit,
+    onReplay: (ObservationEntry) -> Unit,
+    onDelete: (ObservationEntry) -> Unit,
+    onClear: () -> Unit
+) {
+    var confirmClear by remember { mutableStateOf(false) }
+    Text("Latest 50 observations • stored during this app process",
+        style = MaterialTheme.typography.bodySmall)
+    if (observations.isEmpty()) {
+        Text("Nothing yet. Start Monologue or use Capture Once to see your observations here.")
+    }
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    observations.asReversed().forEach { entry ->
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(dateFormat.format(Date(entry.capturedAt)) + " • " +
+                    (if (entry.captureOnce) "Capture Once" else "Monologue"),
+                    style = MaterialTheme.typography.bodySmall)
+                Text(entry.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { onReplay(entry) }, enabled = !running) { Text("Replay") }
+                    TextButton(onClick = { onCopy(entry) }) { Text("Copy") }
+                    TextButton(onClick = { onDelete(entry) }) { Text("Delete") }
+                }
+            }
+        }
+    }
+    if (observations.isNotEmpty()) {
+        Text("Replay uses Android speech and is available when Monologue is stopped.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Clear history", color = MaterialTheme.colorScheme.error)
+        }
+    }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Clear observation history?") },
+        text = { Text("This removes the displayed history, not the current session's AI context.") },
+        confirmButton = { TextButton(onClick = { onClear(); confirmClear = false }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+    )
+}
+
+@Composable
+internal fun MonologueHelp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val sections = listOf(
+        "Getting started" to "In Settings, enter and save your OpenAI API key. In Device, find your glasses, select them, and set up Wi-Fi. Return Home when the camera address is ready. Allow Android's Bluetooth and notification permissions when asked.",
+        "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. A foreground notification allows a session to continue while the screen is off.",
+        "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences can override the standard capture interval, response length and scene-change setting when configured.",
+        "History and replay" to "History shows the latest 50 observations in reverse chronological order while the app process is alive. Copy, replay using Android speech, or delete an observation. Clearing this display does not erase the active session's AI context.",
+        "Voice and capture settings" to "Settings controls Android or natural AI speech, voice speed, pitch, capture interval, response length and context memory. Stop Monologue before changing session settings; changes apply when the next session starts.",
+        "Glasses and power" to "Use Device to pair, configure Wi-Fi, reconnect, rename or sleep your glasses. Camera resolution, quality, rotation and battery saver are in Settings. Battery runtime is an estimate, not measured remaining charge.",
+        "Troubleshooting" to "If the glasses are offline, press BOOT or RESET to wake them, check Bluetooth permissions and use Device to reconnect. If Wi-Fi is not ready, check the network name and password. If analysis fails, check internet access and your saved API key. Lower camera resolution if image capture is unreliable.",
+        "Privacy and API costs" to "Monologue sends camera images and relevant instructions to OpenAI using your key; natural AI speech and Vibe Code also use the API. Charges depend on your OpenAI usage and selected features. The app does not record microphone audio. Capture only where appropriate and respect others' privacy."
+    )
+    sections.forEachIndexed { index, (title, body) ->
+        var expanded by rememberSaveable(index) { mutableStateOf(index == 0) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                        Text(if (expanded) "−" else "+")
+                    }
+                }
+                if (expanded) Text(body, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        }
+    }
+    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ai-monologue.netlify.app/"))) }
+    }) { Text("Visit Monologue website") }
+    Text("Monologue 2.4.0", style = MaterialTheme.typography.bodySmall)
+}

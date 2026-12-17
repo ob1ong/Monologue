@@ -1,6 +1,8 @@
 package com.example.esp32aiglasses
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -26,6 +28,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.icons.Icons
+import androidx.compose.icons.filled.Home
+import androidx.compose.icons.filled.Star
+import androidx.compose.icons.filled.List
+import androidx.compose.icons.filled.Build
+import androidx.compose.icons.filled.Settings
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.DropdownMenu
@@ -126,6 +144,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class MonologuePage(val title: String, val tab: String) {
+    HOME("monologue.", "Home"),
+    VIBE("Vibe Code", "Vibe Code"),
+    HISTORY("Observation history", "History"),
+    DEVICE("Device setup", "Device"),
+    SETTINGS("Settings", "Settings"),
+    HELP("Help", "Help")
+}
+
 @Composable
 fun AppScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -135,14 +162,20 @@ fun AppScreen() {
     val homeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
     val deviceScrollState = rememberScrollState()
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    val vibeScrollState = rememberScrollState()
+    val historyScrollState = rememberScrollState()
+    val helpScrollState = rememberScrollState()
+    var pageName by rememberSaveable { mutableStateOf(MonologuePage.HOME.name) }
+    var previousPageName by rememberSaveable { mutableStateOf(MonologuePage.HOME.name) }
+    val page = MonologuePage.valueOf(pageName)
+    val showSettings = page == MonologuePage.SETTINGS
+    val showVibe = page == MonologuePage.VIBE
+    val showDevice = page == MonologuePage.DEVICE
 
     val keyStore = remember { SecureKeyStore(context) }
     val vibeStore = remember { VibeStore(context) }
     var apiKey by remember { mutableStateOf(keyStore.load()) }
     var keyStatus by remember { mutableStateOf("") }
-    var showVibe by rememberSaveable { mutableStateOf(false) }
-    var showDevice by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var activeVibe by remember { mutableStateOf(vibeStore.active()) }
     var wifiSsid by remember { mutableStateOf("") }
@@ -286,15 +319,21 @@ fun AppScreen() {
         }
     }
 
-    BackHandler(enabled = showSettings || showVibe || showDevice) {
-        showDevice = false
+    fun navigate(target: MonologuePage) {
+        if (target == page) return
+        if (target == MonologuePage.HELP) previousPageName = page.name
         renameDialog = false
         idleMenu = false
         voiceMenuOpen = false
         rotationMenuOpen = false
         cameraMenuOpen = false
-        showSettings = false
-        showVibe = false
+        aiMenu = false
+        confirmReset = false
+        pageName = target.name
+    }
+
+    BackHandler(enabled = page != MonologuePage.HOME) {
+        navigate(if (page == MonologuePage.HELP) MonologuePage.valueOf(previousPageName) else MonologuePage.HOME)
     }
     val sessionStatus by MonologueService.status
     DisposableEffect(Unit) {
@@ -303,61 +342,70 @@ fun AppScreen() {
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(when {
-                showDevice -> deviceScrollState
-                showSettings -> settingsScrollState
-                else -> homeScrollState
-            })
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().statusBarsPadding()
     ) {
-        Text(
-            when {
-                showDevice -> "Device setup"
-                showVibe -> "Vibe Code"
-                showSettings -> "Settings"
-                else -> "monologue."
-            },
-            style = MaterialTheme.typography.headlineLarge,
-            color = Color.White
-        )
-        if (showSettings || showVibe || showDevice) {
-            OutlinedButton(
-                onClick = {
-                    showSettings = false
-                    showVibe = false
-                    showDevice = false
-                    renameDialog = false
-                    idleMenu = false
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Back to home") }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showSettings = true },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Settings") }
-
-                Button(
-                    onClick = { showVibe = true },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Vibe Code") }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(page.title, modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            if (page == MonologuePage.HELP) {
+                TextButton(onClick = { navigate(MonologuePage.valueOf(previousPageName)) }) { Text("Back") }
+            } else {
+                IconButton(onClick = { navigate(MonologuePage.HELP) }) {
+                    Text("?", style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { contentDescription = "Help" })
+                }
             }
-
-            Text(
-                "Experience: ${activeVibe?.name ?: "Standard"}",
-                style = MaterialTheme.typography.titleMedium
-            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(when (page) {
+                    MonologuePage.HOME -> homeScrollState
+                    MonologuePage.VIBE -> vibeScrollState
+                    MonologuePage.HISTORY -> historyScrollState
+                    MonologuePage.DEVICE -> deviceScrollState
+                    MonologuePage.SETTINGS -> settingsScrollState
+                    MonologuePage.HELP -> helpScrollState
+                })
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+        if (page == MonologuePage.HOME) {
+            Text("Experience: ${activeVibe?.name ?: "Standard"}",
+                style = MaterialTheme.typography.titleMedium)
         }
 
-        if (showVibe) {
+        if (page == MonologuePage.HELP) {
+            MonologueHelp()
+        } else if (page == MonologuePage.HISTORY) {
+            val observations by MonologueService.observations
+            ObservationHistory(
+                observations = observations,
+                running = running,
+                onCopy = { entry ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Monologue observation", entry.text))
+                },
+                onReplay = { entry ->
+                    scope.launch {
+                        if (voicePreview.awaitReady() && !MonologueService.running.value) {
+                            voicePreview.configure(speechSpeed, speechPitch, voiceName)
+                            voicePreview.stopSpeaking()
+                            voicePreview.speakQueued(entry.text)
+                        }
+                    }
+                },
+                onDelete = { entry ->
+                    MonologueService.observations.value = MonologueService.observations.value.filterNot { it.id == entry.id }
+                },
+                onClear = { MonologueService.observations.value = emptyList() }
+            )
+        } else if (showVibe) {
             VibeCodeScreen(apiKey, vibeStore, running) {
                 activeVibe = it
             }
@@ -918,6 +966,7 @@ fun AppScreen() {
                     return
                 }
                 try {
+                    voicePreview.stopSpeaking()
                     MonologueService.start(context, SessionConfig(
                         apiKey.trim(), captureUrl,
                         listOfNotNull(
@@ -935,26 +984,32 @@ fun AppScreen() {
                 }
             }
 
-            Button(
-                onClick = { startSession(false) },
-                enabled = !running && !connectionBusy,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Start Monologue")
-            }
-
-            Button(
-                onClick = {
-                    MonologueService.stop(context)
-                    status = "Stopped"
-
-                },
-                enabled = running,
-                modifier = Modifier.fillMaxWidth(),
-                colors = whiteButtonColors()
-            ) {
-                Text("Stop Monologue")
+                Button(
+                    onClick = { startSession(false) },
+                    enabled = !running && !connectionBusy,
+                    modifier = Modifier.weight(1f),
+                    colors = whiteButtonColors(),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) {
+                    Text("Start Monologue", textAlign = TextAlign.Center)
+                }
+                Button(
+                    onClick = {
+                        MonologueService.stop(context)
+                        status = "Stopped"
+                    },
+                    enabled = running,
+                    modifier = Modifier.weight(1f),
+                    colors = whiteButtonColors(),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                ) {
+                    Text("Stop Monologue", textAlign = TextAlign.Center)
+                }
             }
 
             Spacer(Modifier.height(4.dp))
@@ -966,13 +1021,6 @@ fun AppScreen() {
                 colors = whiteButtonColors()
             ) {
                 Text("Capture Once")
-            }
-
-            OutlinedButton(
-                onClick = { showDevice = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Device setup")
             }
 
             Text(
@@ -1021,55 +1069,36 @@ fun AppScreen() {
                 ) { Text("Replay last response") }
             }
 
-            val observations by MonologueService.observations
-            var showHistory by remember { mutableStateOf(false) }
+            if (status.startsWith("Enter API key") || status.startsWith("Connect your glasses") ||
+                status.startsWith("Start failed")) {
+                Text(status, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        }
 
-            OutlinedButton(
-                onClick = { showHistory = !showHistory },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    if (showHistory) "Hide history"
-                    else "Observation history"
+        NavigationBar(containerColor = Color(0xFF172844)) {
+            listOf(
+                MonologuePage.HOME to Icons.Filled.Home,
+                MonologuePage.VIBE to Icons.Filled.Star,
+                MonologuePage.HISTORY to Icons.Filled.List,
+                MonologuePage.DEVICE to Icons.Filled.Build,
+                MonologuePage.SETTINGS to Icons.Filled.Settings
+            ).forEach { (target, icon) ->
+                NavigationBarItem(
+                    selected = page == target,
+                    onClick = { navigate(target) },
+                    icon = { Icon(icon, contentDescription = null) },
+                    label = { Text(target.tab, fontSize = 11.sp, maxLines = 1) },
+                    alwaysShowLabel = true,
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF0B1220),
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = Color(0xFFBBC5D5),
+                        unselectedTextColor = Color(0xFFBBC5D5)
+                    )
                 )
             }
-
-            if (showHistory) {
-                observations.asReversed().forEach {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Text(it, Modifier.padding(12.dp))
-                    }
-                }
-
-                TextButton(onClick = {
-                    MonologueService.observations.value = emptyList()
-                }) { Text("Clear history") }
-            }
-
-            OutlinedButton(
-                enabled = !running,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    showSettings = true
-                    confirmReset = true
-                }
-            ) { Text("Reset to defaults") }
-
-            TextButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://ai-monologue.netlify.app/")
-                        ))
-                    }
-                }
-            ) { Text("Visit Monologue website") }
-
-            Text("Monologue 2.2.2",
-                style = MaterialTheme.typography.bodySmall
-            )
         }
     }
 }

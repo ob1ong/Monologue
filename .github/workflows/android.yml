@@ -6,6 +6,7 @@ on:
       - v1.3-reliability
       - v2.0-vibe-code
       - v2.3-device-power
+      - v2.4-interface
       - main
   workflow_dispatch:
 
