@@ -618,7 +618,7 @@ fun AppScreen() {
                     val (connectionLabel, connectionColor) = when {
                         connectionBusy ->
                             "Connecting / configuring glasses..." to Color(0xFFEAB54F)
-                        status.startsWith("Power off acknowledged") ->
+                        status.startsWith("Sleep acknowledged") ->
                             "Glasses sleeping" to Color(0xFF9CA3AF)
                         bleConnected && captureUrl.isNotBlank() ->
                             "Bluetooth connected - camera address ready" to Color(0xFF4ADE80)
@@ -711,7 +711,7 @@ fun AppScreen() {
                 Text("Capture Once")
             }
             Text(
-                "Capture Once takes one image and delivers one spoken response, then stops. Glasses remain available until powered off or the inactivity timeout expires.",
+                "Capture Once takes one image and delivers one spoken response, then stops. Glasses remain available until put to sleep or the inactivity timeout expires.",
                 style = MaterialTheme.typography.bodySmall
             )
             }
@@ -842,7 +842,7 @@ fun AppScreen() {
                 dismissButton = { TextButton(onClick = { renameDialog = false }) { Text("Cancel") } }
             )
             if (connectionBusy && connectionJob != null) TextButton(onClick = { cancelConnection() }) { Text("Cancel connection") }
-            Text("Automatically power off after inactivity")
+            Text("Automatically sleep after inactivity")
             OutlinedButton(onClick = { idleMenu = true }, enabled = !running && !connectionBusy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (idleMinutes == 0) "Never" else "$idleMinutes minutes")
             }
@@ -863,7 +863,7 @@ fun AppScreen() {
                                         while (msg !in listOf("IDLE_OK", "IDLE_FAILED")) msg = bleManager.waitForStatusMessage()
                                         msg
                                     }
-                                    status = if (reply == "IDLE_OK") "Auto power off updated" else "Glasses rejected timeout"
+                                    status = if (reply == "IDLE_OK") "Automatic sleep updated" else "Glasses rejected timeout"
                                 } catch (e: Exception) {
                                     if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                                     status = "Timeout update failed: ${e.message}"
@@ -925,7 +925,7 @@ fun AppScreen() {
                                 }
                                 reply
                             }
-                            status = if (ack == "SLEEPING") "Power off acknowledged; press BOOT or RESET to wake"
+                            status = if (ack == "SLEEPING") "Sleep acknowledged; press BOOT or RESET to wake"
                                 else "Sleep not confirmed; check glasses"
                             bleManager.disconnect()
                         } catch (e: Exception) {
@@ -938,7 +938,7 @@ fun AppScreen() {
                 modifier = Modifier.fillMaxWidth(),
                 colors = whiteButtonColors()
             ) {
-                Text("Power off glasses")
+                Text("Sleep Glasses")
             }
 
             Button(
