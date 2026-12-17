@@ -29,16 +29,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.icons.Icons
-import androidx.compose.icons.filled.Home
-import androidx.compose.icons.filled.Star
-import androidx.compose.icons.filled.List
-import androidx.compose.icons.filled.Build
-import androidx.compose.icons.filled.Settings
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.PaddingValues
@@ -1078,16 +1073,16 @@ fun AppScreen() {
 
         NavigationBar(containerColor = Color(0xFF172844)) {
             listOf(
-                MonologuePage.HOME to Icons.Filled.Home,
-                MonologuePage.VIBE to Icons.Filled.Star,
-                MonologuePage.HISTORY to Icons.Filled.List,
-                MonologuePage.DEVICE to Icons.Filled.Build,
-                MonologuePage.SETTINGS to Icons.Filled.Settings
+                MonologuePage.HOME to R.drawable.nav_home,
+                MonologuePage.VIBE to R.drawable.nav_vibe,
+                MonologuePage.HISTORY to R.drawable.nav_history,
+                MonologuePage.DEVICE to R.drawable.nav_device,
+                MonologuePage.SETTINGS to R.drawable.nav_settings
             ).forEach { (target, icon) ->
                 NavigationBarItem(
                     selected = page == target,
                     onClick = { navigate(target) },
-                    icon = { Icon(icon, contentDescription = null) },
+                    icon = { Icon(painterResource(icon), contentDescription = null) },
                     label = { Text(target.tab, fontSize = 11.sp, maxLines = 1) },
                     alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
