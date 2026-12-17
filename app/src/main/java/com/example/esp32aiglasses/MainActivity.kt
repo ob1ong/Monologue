@@ -19,6 +19,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -396,30 +397,28 @@ fun AppScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
         if (page == MonologuePage.HOME) {
-            OutlinedButton(
-                onClick = { modeMenuOpen = true },
-                enabled = !running,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Experience: ${activeVibe?.name ?: "Standard"}  ▾")
-            }
-            DropdownMenu(expanded = modeMenuOpen, onDismissRequest = { modeMenuOpen = false }) {
-                DropdownMenuItem(text = { Text("Standard (main settings)") }, onClick = {
-                    vibeStore.activate(null)
-                    activeVibe = null
-                    modeMenuOpen = false
-                })
-                vibeStore.all().forEach { mode ->
-                    DropdownMenuItem(text = { Text(mode.name) }, onClick = {
-                        vibeStore.activate(mode.id)
-                        activeVibe = vibeStore.active()
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { modeMenuOpen = true },
+                    enabled = !running,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Experience: ${activeVibe?.name ?: "Standard"}  ▾")
+                }
+                DropdownMenu(expanded = modeMenuOpen, onDismissRequest = { modeMenuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Standard") }, onClick = {
+                        vibeStore.activate(null)
+                        activeVibe = null
                         modeMenuOpen = false
                     })
+                    vibeStore.all().forEach { mode ->
+                        DropdownMenuItem(text = { Text(mode.name) }, onClick = {
+                            vibeStore.activate(mode.id)
+                            activeVibe = vibeStore.active()
+                            modeMenuOpen = false
+                        })
+                    }
                 }
-                DropdownMenuItem(text = { Text("Manage / stack experiences") }, onClick = {
-                    modeMenuOpen = false
-                    navigate(MonologuePage.VIBE)
-                })
             }
         }
 
