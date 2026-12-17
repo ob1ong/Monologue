@@ -34,7 +34,7 @@ internal data class SessionConfig(
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
     val speechSpeed: Float, val speechPitch: Float, val memoryCount: Int,
     val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
-    val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false, val batterySaver: Boolean = false
+    val cameraResolution: String = "QVGA", val cameraQuality: Int = 10, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = ""
 )
 
 class MonologueService : Service() {
@@ -152,11 +152,19 @@ class MonologueService : Service() {
     }
 
     private suspend fun runSession(c: SessionConfig, ttsSpeaker: QueueingTtsHelper) {
+        val heartbeat = scope.launch {
+            while (currentCoroutineContext().isActive) {
+                try { withContext(Dispatchers.IO) { verifyGlasses(c.captureUrl, c.deviceAddress) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Session capture reports connection errors. */ }
+                delay(30000)
+            }
+        }
         try {
             if (!ttsSpeaker.awaitReady()) error("TTS failed to initialize")
             ttsSpeaker.configure(c.speechSpeed, c.speechPitch, c.voiceName)
             status.value = "Applying camera settings..."
-            withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver) }
+            withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver, c.deviceAddress) }
             val history = ArrayDeque<String>()
             var previousScene: IntArray? = null
             var failures = 0
@@ -166,7 +174,7 @@ class MonologueService : Service() {
                 currentCoroutineContext().ensureActive()
                 try {
                     status.value = "Fetching image..."
-                    val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl) }
+                    val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl, c.deviceAddress) }
                     val processed = withContext(Dispatchers.Default) { transformCameraImage(imageBytes, c.imageRotation, c.imageMirror) }
                     val signature = if (c.onlyChanged || c.discardOutdated) {
                         withContext(Dispatchers.Default) {
@@ -232,6 +240,8 @@ class MonologueService : Service() {
         } catch (e: Exception) {
             status.value = "Loop failed: ${e.message}"
             stopSelf()
+        } finally {
+            heartbeat.cancel()
         }
     }
 
@@ -252,7 +262,7 @@ class MonologueService : Service() {
     }
 }
 
-private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int, batterySaver: Boolean) {
+private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int, batterySaver: Boolean, deviceAddress: String) {
     require(resolution in setOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA"))
     require(quality in 10..40)
     val capture = URL(captureUrl)
@@ -260,33 +270,34 @@ private fun applyCameraQuality(captureUrl: String, resolution: String, quality: 
     val endpoint = URL(capture.protocol, capture.host, 82, "/camera-quality?resolution=$resolution&quality=$quality&mode=$mode")
     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
+        setRequestProperty("X-Monologue-Device", deviceAddress)
         connectTimeout = 5000
         readTimeout = 5000
         instanceFollowRedirects = false
     }
     try {
         val code = connection.responseCode
-        // Older firmware can still use the original default settings.
-        if (code == 404 && resolution == "QVGA" && quality == 10 && !batterySaver) return
-        if (code == 409) error("Power mode saved. Press RESET on the glasses, reconnect Wi-Fi and start again.")
+        if (code == 409) error("Glasses identity mismatch. Reconnect or update firmware.")
         if (code != 200) error("Camera settings rejected (HTTP $code). Update firmware or select a lower resolution.")
+        check(connection.getHeaderField("X-Monologue-Device").equals(deviceAddress, ignoreCase = true)) { "Wrong glasses" }
         val reply = connection.inputStream.bufferedReader().use { it.readText() }.trim()
         if (reply != "OK:$resolution:$quality:$mode" &&
             !(reply == "OK:$resolution:$quality" && !batterySaver)) {
             error("Camera power mode not confirmed. Update the glasses firmware.")
         }
         // Flush frames queued before the sensor settings changed.
-        repeat(2) { fetchImage(captureUrl) }
+        repeat(2) { fetchImage(captureUrl, deviceAddress) }
     } finally {
         connection.disconnect()
     }
 }
 
-private fun fetchImage(urlString: String): ByteArray {
+private fun fetchImage(urlString: String, deviceAddress: String): ByteArray {
     val url = URL(urlString)
     require(url.protocol == "http" || url.protocol == "https")
     val connection = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
+        setRequestProperty("X-Monologue-Device", deviceAddress)
         instanceFollowRedirects = false
         connectTimeout = 10000
         readTimeout = 15000
@@ -298,6 +309,7 @@ private fun fetchImage(urlString: String): ByteArray {
         if (connection.responseCode !in 200..299) {
             throw Exception("HTTP ${connection.responseCode}")
         }
+        check(connection.getHeaderField("X-Monologue-Device").equals(deviceAddress, ignoreCase = true)) { "Wrong glasses" }
         connection.inputStream.use { input ->
             val buffer = ByteArray(8192)
             val output = ByteArrayOutputStream()

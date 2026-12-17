@@ -312,7 +312,7 @@ Connect to `ESP32-Glasses` over BLE and send Wi-Fi credentials from the app. The
 
 ### 6. Sleep and wake
 
-Use **Sleep Glasses** to send the BLE sleep command. The firmware also exposes `/sleep` on port 82. Deep sleep stops normal camera, Wi-Fi and BLE operation. Press the physical **BOOT** button (GPIO0) to wake the ESP32; reconnect in the app and provision Wi-Fi again because credentials are held in RAM. Stopping the app's capture loop alone does not put the board into deep sleep.
+Use **Power off glasses** to enter deep sleep. The firmware also exposes `/sleep` on port 82. Press either BOOT (GPIO0) or RESET to wake. The 2.3 app reconnects to the selected BLE MAC address when open, and the firmware reconnects to its last successfully configured Wi-Fi network. Credentials are persisted in the ESP32's NVS (not encrypted by default). Stopping commentary alone leaves the glasses available until the configured inactivity timeout.
 
 Use a trusted private network: the local camera HTTP interface is not encrypted or authenticated.
 
@@ -469,7 +469,7 @@ The app begins the loop:
 
 ### 6. Tap Stop to halt the loop
 
-### 7. Tap Sleep Glasses to put the ESP32 into deep sleep
+### 7. Tap Power off glasses to put the ESP32 into deep sleep
 
 Press BOOT to wake the glasses if GPIO0 wake-up is configured in the firmware.
 
@@ -1007,3 +1007,21 @@ Note: Images in the app are rotated 90 degrees to the right and flipped left to 
 **Monologue â€” An artificial perspective on the world around you.**
 
 
+
+## 2.3 device and power preview
+
+Update the Android app **and** ESP32 sketch together. In Device setup, select Find glasses, choose the intended MAC-address-labelled device, then provision Wi-Fi if required. The app remembers one selected device and will not select another automatically. Switch or Forget glasses explicitly to change the selection. Rename is persisted on the ESP32; the advertised name refreshes on its next advertising cycle.
+
+Normal and Battery saver both use a single on-demand camera buffer. Battery saver enables Wi-Fi modem power saving when the next session starts, without rebooting. Auto power off defaults to 15 minutes (Never, 5, 15, 30 or 60). The foreground commentary service sends an identity-checked heartbeat so long speech gaps do not count as inactivity. Wake with BOOT or RESET. No periodic ESP32 wake timer.
+
+Device ID matching prevents accidental selection and stale IP mix-ups, but is not authentication. Existing camera HTTP/stream and BLE control are not secured by pairing secrets, and NVS credentials are not encrypted by default. Use on a trusted network only. Commercial release needs authenticated provisioning, encrypted storage/transport, ownership transfer/reset and hardware validation.
+
+### Hardware acceptance checklist
+- Flash both devices; scan with two nearby and verify different names/MACs.
+- Select A, power it off, leave B on: app must not attach to B. Wake A with BOOT, then repeat with RESET.
+- Rename A and reconnect: BLE advertisement and stored name must survive a reset.
+- Provision Wi-Fi, restart, verify automatic reconnection and correct camera identity.
+- Change Normal/Battery saver and start a session, without a reset.
+- Set 5-minute timeout and test without commentary; verify it sleeps. Run a session for longer than 5 minutes, including long speech gaps; verify no premature sleep.
+- Test Capture Once, Stop, Power off, Forget, and Switch. Compare measured idle/active/deep-sleep current.
+- Verify old phone/firmware combinations show clear errors rather than capturing from an unverified camera.

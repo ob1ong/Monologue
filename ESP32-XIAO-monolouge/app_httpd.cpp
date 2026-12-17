@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "esp_http_server.h"
+#include <strings.h>
 #include "esp_timer.h"
 #include "esp_camera.h"
 #include "img_converters.h"
@@ -151,7 +152,19 @@ static size_t jpg_encode_stream(void *arg, size_t index, const void *data, size_
   return len;
 }
 
+extern const char *monologueDeviceId();
+extern void markActivity();
+
 static esp_err_t capture_handler(httpd_req_t *req) {
+  char expected[32];
+  if (httpd_req_get_hdr_value_str(req, "X-Monologue-Device", expected, sizeof(expected)) == ESP_OK &&
+      strcasecmp(expected, monologueDeviceId()) != 0) {
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_sendstr(req, "Select the correct glasses in Monologue");
+    return ESP_FAIL;
+  }
+  markActivity();
+  httpd_resp_set_hdr(req, "X-Monologue-Device", monologueDeviceId());
   camera_fb_t *fb = NULL;
   esp_err_t res = ESP_OK;
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO

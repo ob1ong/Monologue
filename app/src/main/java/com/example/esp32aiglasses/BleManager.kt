@@ -51,38 +51,37 @@ class BleManager(private val context: Context) {
         }
     }
 
+    data class Glasses(val address: String, val name: String, val rssi: Int)
+
     @SuppressLint("MissingPermission")
-    suspend fun scanAndConnect(targetName: String = "ESP32-Glasses") {
-        if (!hasBluetoothPermission()) {
-            throw IllegalStateException("Bluetooth permissions not granted")
-        }
-
-        disconnect()
-        val bluetoothAdapter = adapter ?: throw IllegalStateException("Bluetooth not available")
-        val scanner = bluetoothAdapter.bluetoothLeScanner ?: throw IllegalStateException("BLE scanner not available")
-
-        val device = suspendCancellableCoroutine<android.bluetooth.BluetoothDevice> { cont ->
-            val callback = object : ScanCallback() {
-                override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    val name = result.device.name ?: result.scanRecord?.deviceName
-                    val uuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-
-                    if (cont.isActive && (name == targetName || uuids.contains(SERVICE_UUID))) {
-                        scanner.stopScan(this)
-                        cont.resume(result.device)
-                    }
-                }
-
-                override fun onScanFailed(errorCode: Int) {
-                    if (cont.isActive) cont.resumeWithException(IllegalStateException("Scan failed: $errorCode"))
-                }
+    suspend fun scanGlasses(durationMs: Long = 5000): List<Glasses> {
+        check(hasBluetoothPermission()) { "Bluetooth permissions not granted" }
+        val scanner = adapter?.bluetoothLeScanner ?: error("Bluetooth is unavailable")
+        val found = java.util.concurrent.ConcurrentHashMap<String, Glasses>()
+        var failure: Int? = null
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val record = result.scanRecord ?: return
+                if (record.serviceUuids?.none { it.uuid == SERVICE_UUID } != false) return
+                val address = result.device.address.uppercase(java.util.Locale.US)
+                val name = record.deviceName ?: result.device.name ?: "Monologue"
+                found[address] = Glasses(address, name, result.rssi)
             }
-
-            scanner.startScan(callback)
-            cont.invokeOnCancellation { scanner.stopScan(callback) }
+            override fun onScanFailed(errorCode: Int) { failure = errorCode }
         }
+        scanner.startScan(callback)
+        try { kotlinx.coroutines.delay(durationMs) } finally { scanner.stopScan(callback) }
+        failure?.let { error("Scan failed: $it") }
+        return found.values.sortedByDescending { it.rssi }
+    }
 
-        connect(device)
+    @SuppressLint("MissingPermission")
+    suspend fun connectGlasses(address: String) {
+        check(hasBluetoothPermission()) { "Bluetooth permissions not granted" }
+        disconnect()
+        val device = adapter?.getRemoteDevice(address) ?: error("Bluetooth is unavailable")
+        try { withTimeout(12000) { connect(device) } }
+        catch (e: Exception) { disconnect(); throw e }
     }
 
     @SuppressLint("MissingPermission")
@@ -102,7 +101,7 @@ class BleManager(private val context: Context) {
                     }
 
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
-                        g.discoverServices()
+                        if (!g.requestMtu(185)) g.discoverServices()
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         if (gatt === g) disconnect() else g.close()
                         if (!resumed && cont.isActive) {
@@ -110,6 +109,10 @@ class BleManager(private val context: Context) {
                             cont.resumeWithException(IllegalStateException("Disconnected during setup"))
                         }
                     }
+                }
+
+                override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                    g.discoverServices()
                 }
 
                 override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {

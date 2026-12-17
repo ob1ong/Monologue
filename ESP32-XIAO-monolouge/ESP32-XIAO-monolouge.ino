@@ -4,6 +4,9 @@
 #include <WebServer.h>
 #include "esp_sleep.h"
 #include "esp_system.h"
+#include "esp_mac.h"
+#include "esp_ble_gap_api.h"
+#include <atomic>
 
 // Bluetooth additions
 #include <BLEDevice.h>
@@ -26,7 +29,19 @@ BLECharacteristic *statusChar = nullptr;
 
 bool serversStarted = false;
 bool cameraReady = false;
-bool batterySaver = false; // Active mode; frame buffers are allocated at camera init.
+bool batterySaver = false;
+String glassesName;
+String deviceId;
+std::atomic<unsigned long> idleMinutes{15};
+std::atomic<unsigned long> lastActivity{0};
+void markActivity() { lastActivity.store(millis()); }
+const char *monologueDeviceId() { return deviceId.c_str(); }
+void setAdvertisedName() {
+  BLEAdvertisementData scanResponse;
+  scanResponse.setName(glassesName.c_str());
+  BLEDevice::getAdvertising()->setScanResponseData(scanResponse);
+  esp_ble_gap_set_device_name(glassesName.c_str());
+}
 Preferences powerPrefs;
 bool powerPrefsReady = false;
 unsigned long cameraRetryAt = 0;
@@ -94,6 +109,7 @@ void reportWiFi() {
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *server) override {
     phoneConnected = true;
+    markActivity();
   }
 
   void onDisconnect(BLEServer *server) override {
@@ -109,7 +125,28 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
       characteristic->getValue().c_str()
     );
 
-    if (command.startsWith("SET_WIFI:")) {
+    markActivity();
+    if (command.startsWith("NAME:")) {
+      String name = command.substring(5);
+      name.trim();
+      if (!name.length() || name.length() > 24 || !powerPrefsReady ||
+          !powerPrefs.putString("name", name)) {
+        sendStatus("NAME_FAILED");
+        return;
+      }
+      glassesName = name;
+      sendStatus("NAME_OK");
+    } else if (command.startsWith("IDLE:")) {
+      String value = command.substring(5);
+      unsigned long minutes = value.toInt();
+      if (value != String(minutes) || (minutes != 0 && minutes != 5 && minutes != 15 && minutes != 30 && minutes != 60)) {
+        sendStatus("IDLE_FAILED");
+        return;
+      }
+      idleMinutes = minutes;
+      if (powerPrefsReady) powerPrefs.putULong("idle", minutes);
+      sendStatus("IDLE_OK");
+    } else if (command.startsWith("SET_WIFI:")) {
 
       int separator = command.indexOf('|', 9);
 
@@ -133,6 +170,7 @@ class CommandCallbacks : public BLECharacteristicCallbacks {
 
       Serial.println("WiFi credentials received");
 
+      // Save only successfully connected networks in checkWiFi().
       sendStatus("WIFI_SAVED");
 
       wifiRequested = true;
@@ -166,7 +204,9 @@ void startBluetooth() {
 
   Serial.println("Starting Bluetooth...");
 
-  BLEDevice::init("ESP32-Glasses");
+  BLEDevice::init(glassesName.c_str());
+  deviceId = BLEDevice::getAddress().toString().c_str();
+  deviceId.toUpperCase();
 
   BLEDevice::setMTU(185);
 
@@ -207,11 +247,12 @@ void startBluetooth() {
   advertising->addServiceUUID(SERVICE_UUID);
 
   advertising->setScanResponse(true);
+  setAdvertisedName();
 
   BLEDevice::startAdvertising();
 
   Serial.println(
-    "BLE advertising as ESP32-Glasses"
+    "BLE advertising as " + glassesName
   );
 }
 
@@ -225,7 +266,9 @@ void enterSleep() {
     "Configuring wake on BOOT button (GPIO0)..."
   );
 
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   if (esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0) != ESP_OK) {
+    markActivity();
     sendStatus("SLEEP_FAILED");
     return;
   }
@@ -248,6 +291,12 @@ void enterSleep() {
 
 // Apply only between sessions; do not use while another client is streaming.
 void handleCameraQuality() {
+  if (sleepServer.header("X-Monologue-Device") != deviceId) {
+    sleepServer.send(409, "text/plain", "Wrong glasses");
+    return;
+  }
+  markActivity();
+  sleepServer.sendHeader("X-Monologue-Device", deviceId);
   sensor_t *sensor = esp_camera_sensor_get();
   if (!sensor) {
     sleepServer.send(503, "text/plain", "Camera unavailable");
@@ -287,11 +336,11 @@ void handleCameraQuality() {
       sleepServer.send(503, "text/plain", "Could not save power mode");
       return;
     }
-    if (requestedSaver != batterySaver) {
-      // Do not deinit while the separate camera server may hold a frame.
-      sleepServer.send(409, "text/plain", "Power mode saved; reset and reconnect");
+    if (!WiFi.setSleep(requestedSaver)) {
+      sleepServer.send(503, "text/plain", "Wi-Fi power mode unavailable");
       return;
     }
+    batterySaver = requestedSaver;
   }
   framesize_t previous = (framesize_t)sensor->status.framesize;
   int previousQuality = sensor->status.quality;
@@ -313,7 +362,7 @@ void handleSleep() {
   sleepServer.send(
     200,
     "text/plain",
-    "Going to sleep until BOOT is pressed"
+    "Going to sleep until BOOT or RESET is pressed"
   );
 
   delay(200);
@@ -367,6 +416,10 @@ void checkWiFi() {
   if (WiFi.status() == WL_CONNECTED) {
 
     wifiConnecting = false;
+    if (powerPrefsReady) {
+      if (powerPrefs.getString("ssid", "") != ssid) powerPrefs.putString("ssid", ssid);
+      if (powerPrefs.getString("pass", "") != password) powerPrefs.putString("pass", password);
+    }
 
     Serial.println("WiFi connected");
 
@@ -383,7 +436,18 @@ void checkWiFi() {
         handleSleep
       );
 
+      const char *headers[] = {"X-Monologue-Device"};
+      sleepServer.collectHeaders(headers, 1);
       sleepServer.on("/camera-quality", HTTP_POST, handleCameraQuality);
+      sleepServer.on("/awake", HTTP_POST, []() {
+        if (sleepServer.header("X-Monologue-Device") != deviceId) {
+          sleepServer.send(409, "text/plain", "Wrong glasses");
+          return;
+        }
+        markActivity();
+        sleepServer.sendHeader("X-Monologue-Device", deviceId);
+        sleepServer.send(200, "text/plain", "OK");
+      });
       sleepServer.begin();
 
       serversStarted = true;
@@ -471,9 +535,9 @@ bool initCamera() {
 
       config.jpeg_quality = 10;
 
-      config.fb_count = batterySaver ? 1 : 2;
+      config.fb_count = 1;
 
-      config.grab_mode = batterySaver ? CAMERA_GRAB_WHEN_EMPTY : CAMERA_GRAB_LATEST;
+      config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
     } else {
 
@@ -565,11 +629,23 @@ void setup() {
   Serial.printf("Reset reason: %d, wake cause: %d\n", (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
   powerPrefsReady = powerPrefs.begin("mono-power", false);
   batterySaver = powerPrefsReady && powerPrefs.getBool("saver", false);
+  uint8_t mac[6];
+  esp_efuse_mac_get_default(mac);
+  char defaultName[24];
+  snprintf(defaultName, sizeof(defaultName), "Monologue-%02X%02X%02X", mac[3], mac[4], mac[5]);
+  glassesName = powerPrefsReady ? powerPrefs.getString("name", defaultName) : String(defaultName);
+  if (powerPrefsReady) {
+    idleMinutes = powerPrefs.getULong("idle", 15);
+    ssid = powerPrefs.getString("ssid", "");
+    password = powerPrefs.getString("pass", "");
+  }
+  markActivity();
   cameraReady = initCamera();
   cameraRetryAt = millis();
   startBluetooth();
 
-  Serial.println("Waiting for WiFi credentials from app");
+  wifiRequested = !ssid.isEmpty();
+  Serial.println("Waiting for app");
 }
 
 // ===========================
@@ -586,6 +662,7 @@ void loop() {
   if (restartAdvertising) {
 
     restartAdvertising = false;
+    setAdvertisedName();
 
     BLEDevice::startAdvertising();
   }
@@ -598,6 +675,8 @@ void loop() {
   }
 
   checkWiFi();
+
+  if (idleMinutes.load() && millis() - lastActivity.load() >= idleMinutes.load() * 60000UL && !wifiConnecting) sleepRequested = true;
 
   if (sleepRequested) {
 
