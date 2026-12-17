@@ -223,6 +223,8 @@ fun AppScreen() {
 
     var rotationMenuOpen by remember { mutableStateOf(false) }
     var imageRotation by remember { mutableStateOf(prefs.getInt("image_rotation", 90)) }
+    var phoneRotation by remember { mutableStateOf(prefs.getInt("phone_image_rotation", 0)) }
+    var phoneMirror by remember { mutableStateOf(prefs.getBoolean("phone_image_mirror", false)) }
     val cameraResolutions = listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
     val cameraDimensions = listOf("320 × 240", "640 × 480", "800 × 600", "1024 × 768", "1280 × 1024", "1600 × 1200")
     var cameraResolution by remember { mutableStateOf(prefs.getString("camera_resolution", MonologueDefaults.CAMERA_RESOLUTION)?.takeIf { it in cameraResolutions } ?: MonologueDefaults.CAMERA_RESOLUTION) }
@@ -327,8 +329,9 @@ fun AppScreen() {
             mode?.interval ?: captureInterval, mode?.words ?: responseWords,
             maxAhead, speechSpeed, speechPitch, memoryCount,
             mode?.onlyChanged ?: onlyChanged, discardOutdated, voiceName,
-            imageRotation, imageMirror, cameraResolution, cameraQuality,
-            captureOnce, batterySaver, selectedAddress,
+            if (phoneCameraMode) phoneRotation else imageRotation,
+            if (phoneCameraMode) phoneMirror else imageMirror,
+            cameraResolution, cameraQuality, captureOnce, batterySaver, selectedAddress,
             sceneThreshold = sceneThreshold, maxSceneSilenceSeconds = maxSceneSilence
         )
 
@@ -829,28 +832,39 @@ fun AppScreen() {
                     })
                 }
             }
-            Text("Image orientation", style = MaterialTheme.typography.titleMedium)
+            Text(if (phoneCameraMode) "Phone image orientation" else "Glasses image orientation", style = MaterialTheme.typography.titleMedium)
             Button(onClick = { rotationMenuOpen = true }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) {
-                Text("Image rotation: $imageRotation degrees")
+                Text("Image rotation: ${if (phoneCameraMode) phoneRotation else imageRotation} degrees")
             }
             DropdownMenu(expanded = rotationMenuOpen, onDismissRequest = { rotationMenuOpen = false }) {
                 listOf(0, 90, 180, 270).forEach { angle ->
                     DropdownMenuItem(
                         text = { Text("$angle degrees") },
                         onClick = {
-                            imageRotation = angle
-                            prefs.edit().putInt("image_rotation", angle).apply()
+                            if (phoneCameraMode) {
+                                phoneRotation = angle
+                                prefs.edit().putInt("phone_image_rotation", angle).apply()
+                            } else {
+                                imageRotation = angle
+                                prefs.edit().putInt("image_rotation", angle).apply()
+                            }
                             rotationMenuOpen = false
                         }
                     )
                 }
             }
-            ToggleSetting("Mirror image horizontally", imageMirror, !running) {
-                imageMirror = it
-                prefs.edit().putBoolean("image_mirror", it).apply()
+            ToggleSetting("Mirror image horizontally", if (phoneCameraMode) phoneMirror else imageMirror, !running) {
+                if (phoneCameraMode) {
+                    phoneMirror = it
+                    prefs.edit().putBoolean("phone_image_mirror", it).apply()
+                } else {
+                    imageMirror = it
+                    prefs.edit().putBoolean("image_mirror", it).apply()
+                }
             }
             Text(
-                "Default settings (90 degrees rotation and mirroring enabled) are intended for the standard MONOLOGUE hardware setup. Adjust as needed for alternative camera mounting orientations.",
+                if (phoneCameraMode) "Phone rotation is corrected automatically; these settings apply an additional rotation or mirror to the image sent to AI. The live preview stays upright."
+                else "Default settings (90 degrees rotation and mirroring enabled) are intended for the standard MONOLOGUE hardware setup. Adjust as needed for alternative camera mounting orientations.",
                 style = MaterialTheme.typography.bodySmall
             )
             Text("Camera quality", style = MaterialTheme.typography.titleMedium)
@@ -872,7 +886,8 @@ fun AppScreen() {
                 cameraQuality = it; prefs.edit().putInt("camera_quality", it).apply()
             }
             Text("10 = higher image quality, larger files; 40 = lower image quality, smaller files and potentially longer battery life.", style = MaterialTheme.typography.bodySmall)
-            Text("Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
+            Text(if (phoneCameraMode) "Phone camera uses the requested resolution or closest available sensor size, then scales to fit. JPEG compression applies to the submitted image."
+                else "Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
             activeVibe?.let {
                 VibeOverride("Only visual changes", if (it.onlyChanged) "On" else "Off",
                     if (onlyChanged) "On" else "Off", it.name)
@@ -892,7 +907,8 @@ fun AppScreen() {
                 discardOutdated = it; prefs.edit().putBoolean("discard_outdated", it).apply()
             }
             Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
-            Text("Power mode", style = MaterialTheme.typography.titleMedium)
+            Text("Glasses power mode", style = MaterialTheme.typography.titleMedium)
+            if (phoneCameraMode) Text("The following power settings apply to the ESP32 glasses only, not the phone.", style = MaterialTheme.typography.bodySmall)
             ToggleSetting("Battery saver mode", batterySaver, !running) {
                 batterySaver = it; prefs.edit().putBoolean("battery_saver", it).apply()
             }
@@ -966,6 +982,7 @@ fun AppScreen() {
                 onlyChanged = MonologueDefaults.ONLY_CHANGED
                 sceneThreshold = MonologueDefaults.SCENE_THRESHOLD; maxSceneSilence = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS
                 discardOutdated = false; imageRotation = 90; imageMirror = true
+                phoneRotation = 0; phoneMirror = false
                 cameraResolution = MonologueDefaults.CAMERA_RESOLUTION; cameraQuality = MonologueDefaults.CAMERA_QUALITY
                 phoneCameraMode = false
                 prefs.edit().clear()

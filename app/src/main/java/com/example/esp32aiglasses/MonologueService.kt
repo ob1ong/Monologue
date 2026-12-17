@@ -16,7 +16,6 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +43,8 @@ internal data class ObservationEntry(
     val text: String,
     val captureOnce: Boolean,
     val capturedAt: Long = System.currentTimeMillis(),
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val source: String = "Glasses"
 )
 
 class MonologueService : Service() {
@@ -175,79 +175,18 @@ class MonologueService : Service() {
             ttsSpeaker.configure(c.speechSpeed, c.speechPitch, c.voiceName)
             status.value = "Applying camera settings..."
             withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver, c.deviceAddress) }
-            val history = ArrayDeque<String>()
-            var previousScene: IntArray? = null
-            var lastAnalysisAt = SystemClock.elapsedRealtime()
-            var failures = 0
-            while (currentCoroutineContext().isActive) {
-                status.value = "Waiting for speech backlog..."
-                ttsSpeaker.waitForSlot(c.maxAhead)
-                currentCoroutineContext().ensureActive()
-                try {
-                    status.value = "Fetching image..."
-                    val imageBytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl, c.deviceAddress) }
-                    val processed = withContext(Dispatchers.Default) { transformCameraImage(imageBytes, c.imageRotation, c.imageMirror) }
-                    val signature = if (c.onlyChanged || c.discardOutdated) {
-                        withContext(Dispatchers.Default) {
-                            sceneSignature(processed)
-                        }
-                    } else null
-
-                    if (signature != null) {
-                        val scene = signature
-                        val prior = previousScene
-                        val changed = sceneHasChanged(prior, scene, c.sceneThreshold)
-                        val elapsed = SystemClock.elapsedRealtime() - lastAnalysisAt
-                        if (!c.captureOnce && !shouldAnalyzeScene(c.onlyChanged, changed, elapsed, c.maxSceneSilenceSeconds)) {
-                            status.value = "Scene unchanged — waiting for change or refresh"
-                            delay(c.captureInterval.coerceAtLeast(1) * 1000L)
-                            continue
-                        }
-                        if (c.discardOutdated && prior != null && changed) {
-                            ttsSpeaker.stopSpeaking()
-                            history.clear()
-                        }
-                        // Commit the scene only after successful analysis.
-                    }
-                    status.value = "Analyzing image..."
-                    val instruction = buildAnalysisPrompt(c.prompt, c.responseWords, history.toList())
-                    val text = withContext(Dispatchers.IO) {
-                        client.analyzeImage(c.apiKey, instruction, processed, c.responseWords)
-                    }
-                    currentCoroutineContext().ensureActive()
-                    lastAnalysisAt = SystemClock.elapsedRealtime()
-                    if (signature != null) {
-                        previousScene = signature
-                    }
-                    failures = 0
+            runCommentaryLoop(c, ttsSpeaker, client,
+                captureImage = {
+                    val bytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl, c.deviceAddress) }
+                    withContext(Dispatchers.Default) { transformCameraImage(bytes, c.imageRotation, c.imageMirror) }
+                },
+                onStatus = { status.value = it },
+                onObservation = { text ->
                     lastResponse.value = text
-                    observations.value =
-                        (observations.value + ObservationEntry(text, c.captureOnce)).takeLast(50)
-                    if (c.memoryCount > 0) {
-                        history.addLast(text)
-                        while (history.size > c.memoryCount) history.removeFirst()
-                    }
-                    status.value = "Speaking..."
-                    ttsSpeaker.speakQueued(text)
-                    if (c.captureOnce) {
-                        // Do not tear down the foreground service before speech finishes.
-                        if (!ttsSpeaker.awaitSpeechFinished()) error("Speech completion timed out")
-                        status.value = "Capture complete"
-                        stopSelf()
-                        return
-                    }
-                    delay(c.captureInterval * 1000L)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (c.captureOnce) throw e
-                    if (e is OpenAiHttpException && e.code != 408 && e.code != 429 && e.code !in 500..599) throw e
-                    failures++
-                    if (failures >= 5) throw e
-                    status.value = "Temporary failure; retry $failures of 4"
-                    delay((2000L shl (failures - 1)).coerceAtMost(30000L))
+                    observations.value = (observations.value + ObservationEntry(text, c.captureOnce)).takeLast(50)
                 }
-            }
+            )
+            stopSelf()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -26,3 +26,7 @@ New installs and reset-to-defaults now use VGA (640 × 480), JPEG compression 10
 ### Visual-change sensitivity
 
 Visual-change filtering is enabled by default with a threshold of 12 (previously fixed at 20). Adjust from 5 to 30. A configurable 25-second maximum analysis gap (10–120 seconds) forces an occasional fresh analysis even in an unchanged scene when the capture queue permits. Both glasses and continuous phone testing use the same gate. Capture Once is never suppressed. Existing saved settings are respected; reset to defaults to adopt the new values. The thresholds are not hardware-benchmarked.
+
+### Phone feature parity
+
+The foreground phone camera session and the glasses service now share a single commentary loop. Phone sessions support response pre-buffering, context memory, stale-speech interruption, scene-change filtering and refresh, retries, configured voice and speed, response length and capture delay. Normal phone observations enter History with a phone source label; individual experience previews do not. CameraX captures JPEG stills in memory rather than low-resolution preview snapshots; configured resolution is requested and images are sized within that limit, and compression is applied. Phone image rotation/mirroring are independent from glasses orientation. ESP32 battery, sleep, Bluetooth and background features remain hardware-specific; phone mode stops on leaving the screen.

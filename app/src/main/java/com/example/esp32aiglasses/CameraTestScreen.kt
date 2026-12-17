@@ -5,11 +5,17 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.os.SystemClock
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.ImageFormat
+import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -29,6 +35,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal data class CameraTestRequest(
     val config: SessionConfig,
@@ -45,21 +53,72 @@ private fun Context.cameraActivity(): ComponentActivity? = when (this) {
     else -> null
 }
 
-private fun encodePreview(bitmap: Bitmap): ByteArray {
-    val longest = maxOf(bitmap.width, bitmap.height)
-    val ratio = (1280f / longest).coerceAtMost(1f)
-    val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(
-        bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1),
-        (bitmap.height * ratio).toInt().coerceAtLeast(1), true
-    ) else bitmap
-    return try {
-        ByteArrayOutputStream().use { out ->
-            check(scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)) { "Could not encode camera frame" }
+private data class PhoneFrame(val bytes: ByteArray, val rotation: Int)
+
+internal fun phoneResolution(name: String): Size = when (name) {
+    "VGA" -> Size(640, 480)
+    "SVGA" -> Size(800, 600)
+    "XGA" -> Size(1024, 768)
+    "SXGA" -> Size(1280, 1024)
+    "UXGA" -> Size(1600, 1200)
+    else -> Size(320, 240)
+}
+
+// Capture JPEG in memory. CameraX supplies the sensor-to-upright rotation.
+private suspend fun capturePhoneFrame(capture: ImageCapture, context: Context): PhoneFrame =
+    suspendCancellableCoroutine { continuation ->
+        capture.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) {
+                try {
+                    if (!continuation.isActive) return
+                    check(image.format == ImageFormat.JPEG) { "Phone camera did not return JPEG" }
+                    val buffer = image.planes[0].buffer
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+                    continuation.resume(PhoneFrame(bytes, image.imageInfo.rotationDegrees))
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                } finally {
+                    image.close()
+                }
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                if (continuation.isActive) continuation.resumeWithException(exception)
+            }
+        })
+    }
+
+private fun encodePhoneFrame(frame: PhoneFrame, config: SessionConfig): ByteArray {
+    val original = BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size) ?: error("Invalid camera JPEG")
+    val matrix = Matrix().apply {
+        postRotate((frame.rotation + config.imageRotation).toFloat())
+        if (config.imageMirror) postScale(-1f, 1f)
+    }
+    var transformed: Bitmap? = null
+    var resized: Bitmap? = null
+    try {
+        val upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
+        transformed = upright
+        val target = phoneResolution(config.cameraResolution)
+        val maxWidth = if (upright.width >= upright.height) target.width else target.height
+        val maxHeight = if (upright.width >= upright.height) target.height else target.width
+        val scale = minOf(1f, maxWidth.toFloat() / upright.width, maxHeight.toFloat() / upright.height)
+        val outputImage = if (scale < 1f) Bitmap.createScaledBitmap(
+            upright, (upright.width * scale).toInt().coerceAtLeast(1),
+            (upright.height * scale).toInt().coerceAtLeast(1), true
+        ) else upright
+        resized = outputImage
+        return ByteArrayOutputStream().use { out ->
+            check(outputImage.compress(Bitmap.CompressFormat.JPEG, 100 - config.cameraQuality.coerceIn(10, 40), out)) {
+                "Could not encode phone camera image"
+            }
             out.toByteArray()
         }
     } finally {
-        if (scaled !== bitmap) scaled.recycle()
-        bitmap.recycle()
+        if (resized != null && resized !== transformed && resized !== original) resized.recycle()
+        if (transformed != null && transformed !== original) transformed.recycle()
+        original.recycle()
     }
 }
 
@@ -77,10 +136,13 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var previewError by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf("Ready when you are") }
     var response by remember { mutableStateOf("") }
+    var currentSpeech by remember { mutableStateOf("") }
+    val normalSession = request.autoRepeat != null
     val busy = job != null
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permission = granted
@@ -95,6 +157,10 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
     }
 
     DisposableEffect(owner) {
+        speaker.setOnCurrentSpeechChanged {
+            currentSpeech = it
+            if (normalSession) MonologueService.currentSpeech.value = it
+        }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) stop()
         }
@@ -104,15 +170,17 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
             job?.cancel()
             client.cancelAll()
             speaker.shutdown()
+            if (normalSession) MonologueService.currentSpeech.value = ""
         }
     }
 
-    // Bind only the preview use case while the phone test is visible.
+    // Preview and still capture are bound only while the phone session is visible.
     val view = previewView
     DisposableEffect(phone, permission, view, owner) {
         var disposed = false
         var provider: ProcessCameraProvider? = null
         var preview: Preview? = null
+        var stillCapture: ImageCapture? = null
         if (phone && permission && view != null && owner != null) {
             previewError = ""
             val future = ProcessCameraProvider.getInstance(context)
@@ -123,7 +191,15 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                         val useCase = Preview.Builder().build()
                         preview = useCase
                         useCase.setSurfaceProvider(view.surfaceProvider)
-                        provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, useCase)
+                        val still = ImageCapture.Builder()
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setTargetResolution(phoneResolution(config.cameraResolution))
+                            .setJpegQuality(95)
+                            .setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG)
+                            .build()
+                        stillCapture = still
+                        provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, useCase, still)
+                        imageCapture = still
                     } catch (e: Exception) {
                         previewError = "Could not open rear camera: ${e.message}"
                     }
@@ -133,6 +209,8 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         onDispose {
             disposed = true
             preview?.let { provider?.unbind(it) }
+            stillCapture?.let { provider?.unbind(it) }
+            if (imageCapture === stillCapture) imageCapture = null
         }
     }
 
@@ -153,10 +231,11 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         if (owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != true) return
         val usePhone = phone
         val task = scope.launch(start = CoroutineStart.LAZY) {
-            val history = ArrayDeque<String>()
-            var previous: IntArray? = null
-            var lastAnalysisAt = SystemClock.elapsedRealtime()
             response = ""
+            if (normalSession) {
+                MonologueService.lastResponse.value = ""
+                MonologueService.currentSpeech.value = ""
+            }
             try {
                 check(speaker.awaitReady()) { "Speech engine is not available" }
                 speaker.configure(config.speechSpeed, config.speechPitch, config.voiceName)
@@ -167,63 +246,34 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                             config.cameraQuality, config.batterySaver, config.deviceAddress)
                     }
                 }
-                do {
-                    currentCoroutineContext().ensureActive()
-                    message = "Capturing image..."
-                    val image = if (usePhone) {
-                        val frame = withTimeoutOrNull(6000L) {
-                            var bitmap: Bitmap? = null
-                            while (bitmap == null) {
-                                currentCoroutineContext().ensureActive()
-                                val current = previewView
-                                if (current?.previewStreamState?.value == PreviewView.StreamState.STREAMING) {
-                                    bitmap = current.bitmap
-                                }
-                                if (bitmap == null) delay(100)
-                            }
-                            bitmap
-                        } ?: error("Camera preview not ready. Allow permission and try again.")
-                        withContext(Dispatchers.Default) { encodePreview(frame) }
-                    } else {
-                        val raw = withContext(Dispatchers.IO) { fetchImage(config.captureUrl, config.deviceAddress) }
-                        withContext(Dispatchers.Default) { transformCameraImage(raw, config.imageRotation, config.imageMirror) }
-                    }
-                    val signature = if (repeat && (config.onlyChanged || config.discardOutdated)) {
-                        withContext(Dispatchers.Default) { sceneSignature(image) }
-                    } else null
-                    if (signature != null) {
-                        val prior = previous
-                        val changed = sceneHasChanged(prior, signature, config.sceneThreshold)
-                        val elapsed = SystemClock.elapsedRealtime() - lastAnalysisAt
-                        if (!shouldAnalyzeScene(config.onlyChanged, changed, elapsed, config.maxSceneSilenceSeconds)) {
-                            message = "Scene unchanged — waiting for change or refresh"
-                            delay(config.captureInterval.coerceAtLeast(1) * 1000L)
-                            continue
+                runCommentaryLoop(
+                    config.copy(captureOnce = !repeat),
+                    speaker, client,
+                    captureImage = {
+                        if (usePhone) {
+                            val still = withTimeoutOrNull(6000L) {
+                                while (imageCapture == null) delay(100)
+                                imageCapture
+                            } ?: error("Phone camera not ready")
+                            val frame = withTimeoutOrNull(15000L) {
+                                capturePhoneFrame(still, context)
+                            } ?: error("Phone image capture timed out")
+                            withContext(Dispatchers.Default) { encodePhoneFrame(frame, config) }
+                        } else {
+                            val raw = withContext(Dispatchers.IO) { fetchImage(config.captureUrl, config.deviceAddress) }
+                            withContext(Dispatchers.Default) { transformCameraImage(raw, config.imageRotation, config.imageMirror) }
                         }
-                        if (prior != null && changed && config.discardOutdated) history.clear()
+                    },
+                    onStatus = { message = it },
+                    onObservation = { text ->
+                        response = text
+                        if (normalSession) {
+                            MonologueService.lastResponse.value = text
+                            MonologueService.observations.value = (MonologueService.observations.value +
+                                ObservationEntry(text, !repeat, source = if (usePhone) "Phone" else "Glasses")).takeLast(50)
+                        }
                     }
-                    message = "Analysing image..."
-                    val prompt = buildAnalysisPrompt(config.prompt, config.responseWords, history.toList())
-                    val text = withContext(Dispatchers.IO) {
-                        client.analyzeImage(config.apiKey, prompt, image, config.responseWords)
-                    }
-                    currentCoroutineContext().ensureActive()
-                    lastAnalysisAt = SystemClock.elapsedRealtime()
-                    previous = signature
-                    response = text
-                    if (config.memoryCount > 0) {
-                        history.addLast(text)
-                        while (history.size > config.memoryCount) history.removeFirst()
-                    }
-                    message = "Speaking..."
-                    speaker.speakQueued(text)
-                    check(speaker.awaitSpeechFinished()) { "Speech timed out" }
-                    if (repeat) {
-                        message = "Waiting for next capture..."
-                        delay(config.captureInterval * 1000L)
-                    }
-                } while (repeat)
-                message = "Capture complete"
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -237,9 +287,9 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         task.start()
     }
 
-    LaunchedEffect(request.autoRepeat, permission, previewView, owner) {
+    LaunchedEffect(request.autoRepeat, permission, imageCapture, owner) {
         val repeat = request.autoRepeat
-        if (repeat != null && phone && permission && previewView != null && !autoStarted && owner != null) {
+        if (repeat != null && phone && permission && imageCapture != null && !autoStarted && owner != null) {
             while (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) delay(100)
             autoStarted = true
             start(repeat)
@@ -260,7 +310,8 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                     TextButton(onClick = { stop(); onDismiss() }) { Text("Close") }
                 }
                 Text(request.name, style = MaterialTheme.typography.titleMedium)
-                Text("Uses your OpenAI key. Test results are not saved or activated.",
+                Text(if (normalSession) "Uses your OpenAI key. Observations appear in History."
+                    else "Uses your OpenAI key. Draft test results are not saved or activated.",
                     style = MaterialTheme.typography.bodySmall)
                 Text(if (phone) "Source: phone rear camera" else "Source: AI glasses")
                 if (!phone && !request.glassesReady) {
@@ -280,7 +331,8 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                                     previewView = this
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(260.dp)
+                            modifier = Modifier.fillMaxWidth().height(260.dp),
+                            update = { it.keepScreenOn = busy }
                         )
                         if (previewError.isNotBlank()) Text(previewError, color = MaterialTheme.colorScheme.error)
                     }
@@ -291,7 +343,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                 }
                 if (config.apiKey.isBlank()) Text("Save your API key in Settings first.", color = MaterialTheme.colorScheme.error)
                 val canCapture = !busy && config.apiKey.isNotBlank() &&
-                    (if (phone) permission && owner != null && previewError.isBlank() else request.glassesReady)
+                    (if (phone) permission && owner != null && imageCapture != null && previewError.isBlank() else request.glassesReady)
                 Button(onClick = { start(false) }, enabled = canCapture, modifier = Modifier.fillMaxWidth()) {
                     Text("Capture once & speak")
                 }
@@ -299,13 +351,29 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                     Button(onClick = { start(true) }, enabled = canCapture, modifier = Modifier.fillMaxWidth()) {
                         Text("Start phone Monologue")
                     }
-                    Text("Repeats after each spoken response using the active experience's delay. Phone testing does not pre-buffer responses.",
+                    Text("Capture delay: ${config.captureInterval}s · responses ahead: ${config.maxAhead} · ${config.cameraResolution}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedButton(onClick = { stop() }, enabled = busy, modifier = Modifier.fillMaxWidth()) { Text(if (request.autoRepeat != null) "Stop Monologue" else "Stop test") }
+                OutlinedButton(onClick = { stop() }, enabled = busy || currentSpeech.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (request.autoRepeat != null) "Stop Monologue" else "Stop test") }
                 Text(message, color = MaterialTheme.colorScheme.primary)
+                Text(if (currentSpeech.isBlank()) "Currently speaking: nothing yet" else "Currently speaking: $currentSpeech",
+                    style = MaterialTheme.typography.bodyMedium)
                 if (response.isNotBlank()) Card(Modifier.fillMaxWidth()) {
-                    Text(response, Modifier.padding(16.dp))
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Last response", style = MaterialTheme.typography.titleSmall)
+                        Text(response)
+                    }
+                }
+                if (response.isNotBlank() && !busy) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            if (speaker.awaitReady()) {
+                                speaker.configure(config.speechSpeed, config.speechPitch, config.voiceName)
+                                speaker.stopSpeaking()
+                                speaker.speakQueued(response)
+                            }
+                        }
+                    }) { Text("Replay last response") }
                 }
             }
         }

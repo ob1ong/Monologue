@@ -46,7 +46,7 @@ internal fun ObservationHistory(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(dateFormat.format(Date(entry.capturedAt)) + " • " +
-                    (if (entry.captureOnce) "Capture Once" else "Monologue"),
+                    (if (entry.captureOnce) "Capture Once" else "Monologue") + " • " + entry.source,
                     style = MaterialTheme.typography.bodySmall)
                 Text(entry.text)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -58,7 +58,7 @@ internal fun ObservationHistory(
         }
     }
     if (observations.isNotEmpty()) {
-        Text("Replay uses Android speech and is available when Monologue is stopped.",
+        Text("Replay uses the configured voice engine when Monologue is stopped.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Clear history", color = MaterialTheme.colorScheme.error)
@@ -78,9 +78,9 @@ internal fun MonologueHelp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sections = listOf(
         "Getting started" to "In Settings, enter and save your OpenAI API key. In Device, find your glasses, select them, and set up Wi-Fi. Return Home when the camera address is ready. Allow Android's Bluetooth and notification permissions when asked.",
-        "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. A foreground notification allows a session to continue while the screen is off.",
+        "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. Glasses sessions can continue while the screen is off via a foreground notification. Phone sessions stop when the app is backgrounded.",
         "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences override capture interval, response length and scene-change setting; Settings displays their effective values. Switch modes directly from Home or stack experiences in Vibe Code. Duplicate creates a new editable copy. Test an experience before saving or activating it.",
-        "Phone camera test" to "Enable Use phone camera (test mode) in Settings. Start Monologue, Capture Once and experience tests then use the rear phone camera instead of glasses. Allow camera permission and keep the test screen open. Stop or close to end the test. Switch the setting off to return to glasses. Phone testing uses your API key and does not store images or test responses.",
+        "Phone camera test" to "Enable Use phone camera (test mode) in Settings. Start Monologue, Capture Once and experience tests then use the rear phone camera instead of glasses. Allow camera permission and keep the test screen open. Stop or close to end the test. Switch the setting off to return to glasses. Phone sessions use the same response buffer, memory, scene filtering, voice and retry behaviour as glasses. The requested resolution and JPEG compression apply to actual phone still captures. Phone image rotation and mirror have independent defaults. Normal phone responses appear in History; Vibe Code draft tests remain private to the test dialog. No images are stored.",
         "History and replay" to "History shows the latest 50 observations in reverse chronological order while the app process is alive. Copy, replay using Android speech, or delete an observation. Clearing this display does not erase the active session's AI context.",
         "Visual-change sensitivity" to "Only respond to visual changes is on by default. Change the threshold in Settings: lower values are more sensitive; higher values ignore smaller differences. Threshold 12 and a 25-second refresh are starting defaults. The refresh requests an analysis even in a static scene, when the capture queue allows. Capture Once always analyses its image. Vibe Code can override whether filtering is enabled, while the global sensitivity and refresh apply to every mode.",
         "Voice and capture settings" to "Settings controls Android or natural AI speech, voice speed, pitch, capture interval, response length and context memory. Stop Monologue before changing session settings; changes apply when the next session starts.",
