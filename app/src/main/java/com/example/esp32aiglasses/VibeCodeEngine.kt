@@ -32,6 +32,12 @@ internal data class VibeExperience(
     val onlyChanged: Boolean,
     val controls: List<VibeControl>
 ) {
+    fun duplicate(): VibeExperience = copy(
+        id = UUID.randomUUID().toString(),
+        name = name.take(53) + " (copy)",
+        controls = controls.toList()
+    )
+
     fun instructions(): String = buildString {
         append(prompt)
         controls.forEach {
@@ -472,6 +478,7 @@ internal fun VibeCodeScreen(
     apiKey: String,
     store: VibeStore,
     running: Boolean,
+    onTest: (VibeExperience) -> Unit,
     onActivate: (VibeExperience?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -581,7 +588,21 @@ internal fun VibeCodeScreen(
                     style = MaterialTheme.typography.titleLarge
                 )
 
+                OutlinedTextField(
+                    value = mode.name,
+                    onValueChange = { draft = mode.copy(name = it.take(60)) },
+                    label = { Text("Experience name") },
+                    singleLine = true,
+                    enabled = !busy && !running,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text(mode.prompt)
+
+                OutlinedButton(
+                    onClick = { onTest(mode) },
+                    enabled = !running && !busy && apiKey.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Test experience (single capture)") }
 
                 Text("Capture delay: ${mode.interval}s")
 
@@ -656,10 +677,10 @@ internal fun VibeCodeScreen(
 
                 Button(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !running && !busy,
+                    enabled = !running && !busy && mode.name.isNotBlank(),
                     onClick = {
                         try {
-                            store.save(mode)
+                            store.save(mode.copy(name = mode.name.trim()))
                             store.activate(mode.id)
                             selectedIds = store.activeIds()
                             onActivate(store.active())
@@ -675,10 +696,10 @@ internal fun VibeCodeScreen(
 
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !running && !busy,
+                    enabled = !running && !busy && mode.name.isNotBlank(),
                     onClick = {
                         try {
-                            store.save(mode)
+                            store.save(mode.copy(name = mode.name.trim()))
                             saved = store.all()
                             onActivate(store.active())
                             draft = null
@@ -780,6 +801,20 @@ internal fun VibeCodeScreen(
                             deleteCandidate = mode
                         }
                     ) { Text("Delete") }
+                }
+                Row {
+                    TextButton(
+                        enabled = !running && !busy,
+                        onClick = {
+                            draft = mode.duplicate()
+                            request = ""
+                            message = "Editing a new copy. Save it to keep the original unchanged."
+                        }
+                    ) { Text("Duplicate") }
+                    TextButton(
+                        enabled = !running && !busy && apiKey.isNotBlank(),
+                        onClick = { onTest(mode) }
+                    ) { Text("Test") }
                 }
             }
         }

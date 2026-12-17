@@ -79,7 +79,8 @@ internal fun MonologueHelp() {
     val sections = listOf(
         "Getting started" to "In Settings, enter and save your OpenAI API key. In Device, find your glasses, select them, and set up Wi-Fi. Return Home when the camera address is ready. Allow Android's Bluetooth and notification permissions when asked.",
         "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. A foreground notification allows a session to continue while the screen is off.",
-        "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences can override the standard capture interval, response length and scene-change setting when configured.",
+        "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences override capture interval, response length and scene-change setting; Settings displays their effective values. Switch modes directly from Home or stack experiences in Vibe Code. Duplicate creates a new editable copy. Test an experience before saving or activating it.",
+        "Phone camera test" to "Enable Use phone camera (test mode) in Settings. Start Monologue, Capture Once and experience tests then use the rear phone camera instead of glasses. Allow camera permission and keep the test screen open. Stop or close to end the test. Switch the setting off to return to glasses. Phone testing uses your API key and does not store images or test responses.",
         "History and replay" to "History shows the latest 50 observations in reverse chronological order while the app process is alive. Copy, replay using Android speech, or delete an observation. Clearing this display does not erase the active session's AI context.",
         "Voice and capture settings" to "Settings controls Android or natural AI speech, voice speed, pitch, capture interval, response length and context memory. Stop Monologue before changing session settings; changes apply when the next session starts.",
         "Glasses and power" to "Use Device to pair, configure Wi-Fi, reconnect, rename or sleep your glasses. Camera resolution, quality, rotation and battery saver are in Settings. Battery runtime is an estimate, not measured remaining charge.",
@@ -103,5 +104,5 @@ internal fun MonologueHelp() {
     TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ai-monologue.netlify.app/"))) }
     }) { Text("Visit Monologue website") }
-    Text("Monologue 2.4.0", style = MaterialTheme.typography.bodySmall)
+    Text("Monologue 2.4.1", style = MaterialTheme.typography.bodySmall)
 }

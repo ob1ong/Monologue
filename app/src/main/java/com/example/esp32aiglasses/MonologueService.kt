@@ -269,7 +269,7 @@ class MonologueService : Service() {
     }
 }
 
-private fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int, batterySaver: Boolean, deviceAddress: String) {
+internal fun applyCameraQuality(captureUrl: String, resolution: String, quality: Int, batterySaver: Boolean, deviceAddress: String) {
     require(resolution in setOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA"))
     require(quality in 10..40)
     val capture = URL(captureUrl)
@@ -299,7 +299,7 @@ private fun applyCameraQuality(captureUrl: String, resolution: String, quality: 
     }
 }
 
-private fun fetchImage(urlString: String, deviceAddress: String): ByteArray {
+internal fun fetchImage(urlString: String, deviceAddress: String): ByteArray {
     val url = URL(urlString)
     require(url.protocol == "http" || url.protocol == "https")
     val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -335,7 +335,7 @@ private fun fetchImage(urlString: String, deviceAddress: String): ByteArray {
     }
 }
 
-private fun transformCameraImage(imageBytes: ByteArray, rotation: Int, mirror: Boolean): ByteArray {
+internal fun transformCameraImage(imageBytes: ByteArray, rotation: Int, mirror: Boolean): ByteArray {
     val original = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
         ?: throw IllegalStateException("Failed to decode image")
 
@@ -365,7 +365,7 @@ private fun transformCameraImage(imageBytes: ByteArray, rotation: Int, mirror: B
     return output.toByteArray()
 }
 
-private fun sceneSignature(bytes: ByteArray): IntArray {
+internal fun sceneSignature(bytes: ByteArray): IntArray {
     val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Invalid image")
     val small = Bitmap.createScaledBitmap(original, 16, 16, true)
     val pixels = IntArray(256)

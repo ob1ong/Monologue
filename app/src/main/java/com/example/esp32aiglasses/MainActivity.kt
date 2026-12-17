@@ -173,6 +173,8 @@ fun AppScreen() {
     var keyStatus by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
     var activeVibe by remember { mutableStateOf(vibeStore.active()) }
+    var modeMenuOpen by remember { mutableStateOf(false) }
+    var cameraTest by remember { mutableStateOf<CameraTestRequest?>(null) }
     var wifiSsid by remember { mutableStateOf("") }
     var wifiPassword by remember { mutableStateOf("") }
     var captureUrl by MonologueService.captureUrl
@@ -186,6 +188,7 @@ fun AppScreen() {
     var autoReconnect by remember { mutableStateOf(true) }
     var idleMenu by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("monologue_settings", Context.MODE_PRIVATE) }
+    var phoneCameraMode by remember { mutableStateOf(prefs.getBoolean("phone_camera_test_mode", false)) }
     var prompt by remember { mutableStateOf(prefs.getString("prompt", "").orEmpty()) }
     var captureInterval by remember { mutableStateOf(prefs.getInt("interval", 1).coerceIn(0, 60)) }
     var responseWords by remember { mutableStateOf(prefs.getInt("words", 25).coerceIn(10, 100)) }
@@ -269,8 +272,8 @@ fun AppScreen() {
         if (!bleConnected && !running) captureUrl = ""
     }
 
-    LaunchedEffect(selectedAddress, autoReconnect) {
-        if (selectedAddress.isBlank() || !autoReconnect) return@LaunchedEffect
+    LaunchedEffect(selectedAddress, autoReconnect, phoneCameraMode) {
+        if (phoneCameraMode || selectedAddress.isBlank() || !autoReconnect) return@LaunchedEffect
         while (true) {
             delay(3000)
             if (!running && !connectionBusy && !bleConnected && devices == null) {
@@ -314,6 +317,27 @@ fun AppScreen() {
         }
     }
 
+    fun sessionConfig(mode: VibeExperience?, captureOnce: Boolean): SessionConfig =
+        SessionConfig(
+            apiKey.trim(), captureUrl,
+            listOfNotNull(mode?.instructions(), prompt.takeIf { it.isNotBlank() }).joinToString("\n\n"),
+            mode?.interval ?: captureInterval, mode?.words ?: responseWords,
+            maxAhead, speechSpeed, speechPitch, memoryCount,
+            mode?.onlyChanged ?: onlyChanged, discardOutdated, voiceName,
+            imageRotation, imageMirror, cameraResolution, cameraQuality,
+            captureOnce, batterySaver, selectedAddress
+        )
+
+    fun openTest(mode: VibeExperience?, singleOnly: Boolean, autoRepeat: Boolean? = null) {
+        if (running) return
+        voicePreview.stopSpeaking()
+        cameraTest = CameraTestRequest(
+            sessionConfig(mode, singleOnly), mode?.name ?: "Standard",
+            singleOnly, phoneCameraMode, bleConnected && captureUrl.isNotBlank() &&
+                selectedAddress.isNotBlank() && !connectionBusy, autoRepeat
+        )
+    }
+
     fun navigate(target: MonologuePage) {
         if (target == page) return
         if (target == MonologuePage.HELP) previousPageName = page.name
@@ -323,6 +347,7 @@ fun AppScreen() {
         rotationMenuOpen = false
         cameraMenuOpen = false
         aiMenu = false
+        modeMenuOpen = false
         confirmReset = false
         pageName = target.name
     }
@@ -371,8 +396,31 @@ fun AppScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
         if (page == MonologuePage.HOME) {
-            Text("Experience: ${activeVibe?.name ?: "Standard"}",
-                style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(
+                onClick = { modeMenuOpen = true },
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Experience: ${activeVibe?.name ?: "Standard"}  ▾")
+            }
+            DropdownMenu(expanded = modeMenuOpen, onDismissRequest = { modeMenuOpen = false }) {
+                DropdownMenuItem(text = { Text("Standard (main settings)") }, onClick = {
+                    vibeStore.activate(null)
+                    activeVibe = null
+                    modeMenuOpen = false
+                })
+                vibeStore.all().forEach { mode ->
+                    DropdownMenuItem(text = { Text(mode.name) }, onClick = {
+                        vibeStore.activate(mode.id)
+                        activeVibe = vibeStore.active()
+                        modeMenuOpen = false
+                    })
+                }
+                DropdownMenuItem(text = { Text("Manage / stack experiences") }, onClick = {
+                    modeMenuOpen = false
+                    navigate(MonologuePage.VIBE)
+                })
+            }
         }
 
         if (page == MonologuePage.HELP) {
@@ -401,9 +449,11 @@ fun AppScreen() {
                 onClear = { MonologueService.observations.value = emptyList() }
             )
         } else if (showVibe) {
-            VibeCodeScreen(apiKey, vibeStore, running) {
-                activeVibe = it
-            }
+            VibeCodeScreen(
+                apiKey, vibeStore, running,
+                onTest = { mode -> openTest(mode, singleOnly = true) },
+                onActivate = { activeVibe = it }
+            )
         } else if (showDevice) {
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -614,6 +664,16 @@ fun AppScreen() {
 
 
         } else if (showSettings) {
+            Text("Camera source", style = MaterialTheme.typography.titleLarge)
+            ToggleSetting("Use phone camera (test mode)", phoneCameraMode, !running) {
+                phoneCameraMode = it
+                prefs.edit().putBoolean("phone_camera_test_mode", it).apply()
+            }
+            Text(if (phoneCameraMode)
+                "Start Monologue, Capture Once and Vibe Code tests now use the phone's rear camera. Keep the test screen open."
+                else "Monologue uses your connected AI glasses. Switch on to test without glasses.",
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
             Text("OpenAI", style = MaterialTheme.typography.titleLarge)
 
             OutlinedTextField(
@@ -656,9 +716,11 @@ fun AppScreen() {
 
             Text("Capture and speech", style = MaterialTheme.typography.titleMedium)
             Text("Stop the session to change these settings.", style = MaterialTheme.typography.bodySmall)
+            activeVibe?.let { VibeOverride("Capture interval", "${it.interval}s", "${captureInterval}s", it.name) }
             IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running) {
                 captureInterval = it; prefs.edit().putInt("interval", it).apply()
             }
+            activeVibe?.let { VibeOverride("Response length", "${it.words} words", "${responseWords} words", it.name) }
             IntegerSetting("Response length (target words)", responseWords, 10, 100, 5, !running) {
                 responseWords = it; prefs.edit().putInt("words", it).apply()
             }
@@ -809,6 +871,10 @@ fun AppScreen() {
             }
             Text("10 = higher image quality, larger files; 40 = lower image quality, smaller files and potentially longer battery life.", style = MaterialTheme.typography.bodySmall)
             Text("Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
+            activeVibe?.let {
+                VibeOverride("Only visual changes", if (it.onlyChanged) "On" else "Off",
+                    if (onlyChanged) "On" else "Off", it.name)
+            }
             ToggleSetting("Only respond to visual changes", onlyChanged, !running) {
                 onlyChanged = it; prefs.edit().putBoolean("only_changed", it).apply()
             }
@@ -889,6 +955,7 @@ fun AppScreen() {
                 aiFallback = true
                 onlyChanged = false; discardOutdated = false; imageRotation = 90; imageMirror = true
                 cameraResolution = "QVGA"; cameraQuality = 10
+                phoneCameraMode = false
                 prefs.edit().clear()
                     .putInt("battery_capacity", batteryCapacity)
                     .putBoolean("battery_saver", batterySaver)
@@ -918,8 +985,10 @@ fun AppScreen() {
                         else "Ready when you are",
                         style = MaterialTheme.typography.headlineSmall
                     )
-                    Text(sessionStatus)
+                    Text(if (phoneCameraMode) "Phone camera test mode" else sessionStatus)
                     val (connectionLabel, connectionColor) = when {
+                        phoneCameraMode ->
+                            "Phone camera selected — no glasses needed" to MaterialTheme.colorScheme.primary
                         connectionBusy ->
                             "Connecting / configuring glasses..." to Color(0xFFEAB54F)
                         status.startsWith("Sleep acknowledged") ->
@@ -951,9 +1020,14 @@ fun AppScreen() {
             )
 
             fun startSession(captureOnce: Boolean) {
-                if (running || connectionBusy) return
+                if (running || (!phoneCameraMode && connectionBusy)) return
                 if (apiKey.isBlank()) {
                     status = "Enter API key first"
+                    return
+                }
+                if (phoneCameraMode) {
+                    status = "Phone camera selected"
+                    openTest(activeVibe, singleOnly = captureOnce, autoRepeat = !captureOnce)
                     return
                 }
                 if (captureUrl.isBlank() || selectedAddress.isBlank() || !bleConnected) {
@@ -962,17 +1036,7 @@ fun AppScreen() {
                 }
                 try {
                     voicePreview.stopSpeaking()
-                    MonologueService.start(context, SessionConfig(
-                        apiKey.trim(), captureUrl,
-                        listOfNotNull(
-                            activeVibe?.instructions(),
-                            prompt.takeIf { it.isNotBlank() }
-                        ).joinToString("\n\n"),
-                        activeVibe?.interval ?: captureInterval,
-                        activeVibe?.words ?: responseWords,
-                        maxAhead, speechSpeed, speechPitch,
-                        memoryCount, activeVibe?.onlyChanged ?: onlyChanged, discardOutdated, voiceName, imageRotation, imageMirror, cameraResolution, cameraQuality, captureOnce, batterySaver, selectedAddress
-                    ))
+                    MonologueService.start(context, sessionConfig(activeVibe, captureOnce))
                     status = "Session requested"
                 } catch (e: Exception) {
                     status = "Start failed: ${e.message}"
@@ -986,7 +1050,7 @@ fun AppScreen() {
             ) {
                 Button(
                     onClick = { startSession(false) },
-                    enabled = !running && !connectionBusy,
+                    enabled = !running && (phoneCameraMode || !connectionBusy),
                     modifier = Modifier.weight(1f),
                     colors = whiteButtonColors(),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
@@ -1011,7 +1075,7 @@ fun AppScreen() {
             HorizontalDivider(color = Color(0xFF394250))
             Button(
                 onClick = { startSession(true) },
-                enabled = !running && !connectionBusy,
+                enabled = !running && (phoneCameraMode || !connectionBusy),
                 modifier = Modifier.fillMaxWidth(),
                 colors = whiteButtonColors()
             ) {
@@ -1094,6 +1158,21 @@ fun AppScreen() {
                     )
                 )
             }
+        }
+    }
+    cameraTest?.let { request ->
+        CameraTestDialog(request, onDismiss = { cameraTest = null })
+    }
+}
+
+@Composable
+private fun VibeOverride(label: String, effective: String, standard: String, mode: String) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+        Column(Modifier.padding(10.dp)) {
+            Text("Vibe override · $label: $effective", color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall)
+            Text("$mode · Standard: $standard (editable for use when no experience is active)",
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }

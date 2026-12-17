@@ -8,3 +8,13 @@
 - History remains limited to 50 entries for the lifetime of the app process, as before; it does not persist across process restarts. Replay uses Android speech, not the paid AI voice.
 - The Vibe Code editor retains its existing save/activate behavior; save drafts before leaving the screen.
 - GitHub Actions now builds and runs unit tests for the v2.4-interface branch.
+
+## 2.4.1 — Vibe Code and camera testing
+
+- Home experience selector offers Standard, saved experiences and a link to stack management.
+- Settings shows the effective active Vibe override alongside the editable standard value.
+- Duplicate opens an independent, renameable draft; saving the copy never overwrites the original.
+- Test saved or unsaved experiences with a single capture from the rear phone camera or connected glasses, without activating the experience.
+- Settings has a persistent opt-in phone camera test mode. With it enabled, the normal Home Start Monologue and Capture Once buttons and Vibe tests select the rear camera instead of the glasses, with no extra Home test button. It provides live preview and sequential single/repeating image commentary with no glasses required. It stops on close or backgrounding and requires camera permission and the existing OpenAI key. Test results are not persisted.
+- CameraX 1.4.2 binds the rear camera to the visible activity. Phone tests use preview frames with automatic orientation, not glasses-specific rotation or compression. No microphone or foreground camera service is added.
+- Normal glasses sessions retain their existing foreground service, power settings and queue.
