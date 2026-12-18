@@ -405,7 +405,6 @@ fun AppScreen(
     var onlyChanged by remember { mutableStateOf(prefs.getBoolean("only_changed", MonologueDefaults.ONLY_CHANGED)) }
     var sceneThreshold by remember { mutableStateOf(prefs.getInt("scene_threshold", MonologueDefaults.SCENE_THRESHOLD).coerceIn(5, 30)) }
     var maxSceneSilence by remember { mutableStateOf(prefs.getInt("max_scene_silence", MonologueDefaults.MAX_SCENE_SILENCE_SECONDS).coerceIn(10, 120)) }
-    var discardOutdated by remember { mutableStateOf(prefs.getBoolean("discard_outdated", false)) }
     var voiceName by remember { mutableStateOf(prefs.getString("voice", "").orEmpty()) }
     var voices by remember { mutableStateOf(emptyList<String>()) }
     var voiceMenuOpen by remember { mutableStateOf(false) }
@@ -533,7 +532,7 @@ fun AppScreen(
             listOfNotNull(mode?.instructions(), prompt.takeIf { it.isNotBlank() }).joinToString("\n\n"),
             mode?.interval ?: captureInterval, mode?.words ?: responseWords,
             maxAhead, speechSpeed, speechPitch, memoryCount,
-            mode?.onlyChanged ?: onlyChanged, discardOutdated, voiceName,
+            mode?.onlyChanged ?: onlyChanged, voiceName,
             if (phoneCameraMode) phoneRotation else imageRotation,
             if (phoneCameraMode) phoneMirror else imageMirror,
             cameraResolution, cameraQuality, captureOnce, batterySaver, selectedAddress,
@@ -1116,9 +1115,6 @@ fun AppScreen(
                 maxSceneSilence = it; prefs.edit().putInt("max_scene_silence", it).apply()
             }
             Text("When visual-change detection is on, force another analysis after this time even if the scene is unchanged, as soon as the response queue allows.", style = MaterialTheme.typography.bodySmall)
-            ToggleSetting("Interrupt outdated speech on visual change", discardOutdated, !running) {
-                discardOutdated = it; prefs.edit().putBoolean("discard_outdated", it).apply()
-            }
             Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
             Text("Glasses power mode", style = MaterialTheme.typography.titleMedium)
             if (phoneCameraMode) Text("The following power settings apply to the ESP32 glasses only, not the phone.", style = MaterialTheme.typography.bodySmall)
@@ -1194,7 +1190,7 @@ fun AppScreen(
                 aiFallback = true
                 onlyChanged = MonologueDefaults.ONLY_CHANGED
                 sceneThreshold = MonologueDefaults.SCENE_THRESHOLD; maxSceneSilence = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS
-                discardOutdated = false; imageRotation = 90; imageMirror = true
+                imageRotation = 90; imageMirror = true
                 phoneRotation = 0; phoneMirror = false
                 cameraResolution = MonologueDefaults.CAMERA_RESOLUTION; cameraQuality = MonologueDefaults.CAMERA_QUALITY
                 phoneCameraMode = false

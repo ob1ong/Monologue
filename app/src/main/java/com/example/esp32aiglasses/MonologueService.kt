@@ -33,7 +33,7 @@ internal data class SessionConfig(
     val apiKey: String, val captureUrl: String, val prompt: String,
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
     val speechSpeed: Float, val speechPitch: Float, val memoryCount: Int,
-    val onlyChanged: Boolean, val discardOutdated: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
+    val onlyChanged: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
     val cameraResolution: String = MonologueDefaults.CAMERA_RESOLUTION, val cameraQuality: Int = MonologueDefaults.CAMERA_QUALITY, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = "",
     val sceneThreshold: Int = MonologueDefaults.SCENE_THRESHOLD,
     val maxSceneSilenceSeconds: Int = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS

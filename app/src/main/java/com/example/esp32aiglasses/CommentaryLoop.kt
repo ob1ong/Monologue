@@ -23,7 +23,7 @@ internal suspend fun runCommentaryLoop(
         try {
             onStatus("Fetching image...")
             val processed = captureImage()
-            val signature = if (c.onlyChanged || c.discardOutdated) {
+            val signature = if (c.onlyChanged) {
                 withContext(Dispatchers.Default) {
                     sceneSignature(processed)
                 }
@@ -38,10 +38,6 @@ internal suspend fun runCommentaryLoop(
                     onStatus("Scene unchanged — waiting for change or refresh")
                     delay(c.captureInterval.coerceAtLeast(1) * 1000L)
                     continue
-                }
-                if (c.discardOutdated && prior != null && changed) {
-                    ttsSpeaker.stopSpeaking()
-                    history.clear()
                 }
                 // Commit the scene only after successful analysis.
             }
