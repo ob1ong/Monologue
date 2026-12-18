@@ -53,6 +53,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Spacer
@@ -90,8 +97,164 @@ private val AppDarkColors = darkColorScheme(
     secondary = Color.White,
     onSecondary = Color.Black,
     onBackground = Color.White,
-    onSurface = Color.White
+    onSurface = Color.White,
+    onSurfaceVariant = Color(0xFFBBC5D5),
+    outlineVariant = Color(0xFF394250)
 )
+
+
+enum class AppAppearance(
+    val label: String,
+    val background: Color,
+    val surface: Color,
+    val accent: Color
+) {
+    BLUE("Monologue Blue",
+        Color(0xFF0B1220), Color(0xFF172844), Color(0xFF60A5FA)),
+    MONOCHROME("Monochrome",
+        Color(0xFF111111), Color(0xFF262626), Color(0xFFD4D4D4)),
+    AMOLED("AMOLED Black",
+        Color(0xFF000000), Color(0xFF151515), Color(0xFFE5E5E5)),
+    SAGE("Sage Green",
+        Color(0xFF141C18), Color(0xFF283930), Color(0xFF8CAA93)),
+    PURPLE("Midnight Purple",
+        Color(0xFF15101F), Color(0xFF2B203B), Color(0xFFB39ADC)),
+    CRIMSON("Crimson",
+        Color(0xFF1B1114), Color(0xFF382126), Color(0xFFF08A98)),
+    LIGHT("Light",
+        Color(0xFFF5F5F5), Color(0xFFFFFFFF), Color(0xFF343434))
+}
+
+private fun appearanceColors(theme: AppAppearance): ColorScheme {
+    if (theme == AppAppearance.BLUE) return AppDarkColors
+
+    return if (theme == AppAppearance.LIGHT) {
+        lightColorScheme(
+            background = theme.background,
+            surface = theme.surface,
+            primary = theme.accent,
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFE0E0E0),
+            onPrimaryContainer = Color(0xFF202020),
+            secondary = Color(0xFF555555),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE5E5E5),
+            onSecondaryContainer = Color(0xFF202020),
+            tertiary = Color(0xFF555555),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFE5E5E5),
+            onTertiaryContainer = Color(0xFF202020),
+            onBackground = Color(0xFF171717),
+            onSurface = Color(0xFF171717),
+            surfaceVariant = Color(0xFFEBEBEB),
+            onSurfaceVariant = Color(0xFF555555),
+            outline = Color(0xFF767676),
+            outlineVariant = Color(0xFFD1D1D1),
+            surfaceTint = theme.accent
+        )
+    } else {
+        darkColorScheme(
+            background = theme.background,
+            surface = theme.surface,
+            primary = theme.accent,
+            onPrimary = Color.Black,
+            primaryContainer = theme.surface,
+            onPrimaryContainer = theme.accent,
+            secondary = theme.accent,
+            onSecondary = Color.Black,
+            secondaryContainer = theme.surface,
+            onSecondaryContainer = Color.White,
+            tertiary = theme.accent,
+            onTertiary = Color.Black,
+            tertiaryContainer = theme.surface,
+            onTertiaryContainer = Color.White,
+            onBackground = Color.White,
+            onSurface = Color.White,
+            surfaceVariant = theme.surface,
+            onSurfaceVariant = Color(0xFFBBBBBB),
+            outline = Color(0xFF777777),
+            outlineVariant = Color(0xFF444444),
+            surfaceTint = theme.accent
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSwatches(theme: AppAppearance) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(theme.background, theme.surface, theme.accent).forEach { color ->
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .background(color, RoundedCornerShape(5.dp))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(5.dp)
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSetting(
+    appearance: AppAppearance,
+    onChange: (AppAppearance) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Text(
+        "Appearance",
+        style = MaterialTheme.typography.titleMedium
+    )
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    appearance.label,
+                    modifier = Modifier.weight(1f)
+                )
+                AppearanceSwatches(appearance)
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            AppAppearance.values().forEach { theme ->
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement =
+                                Arrangement.spacedBy(12.dp)
+                        ) {
+                            AppearanceSwatches(theme)
+                            Text(
+                                if (theme == appearance)
+                                    theme.label + " (selected)"
+                                else theme.label
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onChange(theme)
+                    }
+                )
+            }
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -104,12 +267,51 @@ class MainActivity : ComponentActivity() {
         requestNeededPermissions()
 
         setContent {
-            MaterialTheme(colorScheme = AppDarkColors) {
+            val appearancePrefs = remember {
+                getSharedPreferences(
+                    "monologue_appearance", Context.MODE_PRIVATE
+                )
+            }
+
+            var appearance by remember {
+                mutableStateOf(
+                    AppAppearance.values().firstOrNull {
+                        it.name == appearancePrefs.getString("theme", "BLUE")
+                    } ?: AppAppearance.BLUE
+                )
+            }
+
+            val colors = remember(appearance) {
+                appearanceColors(appearance)
+            }
+
+            androidx.compose.runtime.SideEffect {
+                window.statusBarColor = appearance.background.toArgb()
+                window.navigationBarColor = appearance.surface.toArgb()
+                androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                    .apply {
+                        isAppearanceLightStatusBars =
+                            appearance == AppAppearance.LIGHT
+                        isAppearanceLightNavigationBars =
+                            appearance == AppAppearance.LIGHT
+                    }
+            }
+
+            MaterialTheme(colorScheme = colors) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AppScreen()
+                    AppScreen(
+                        appearance = appearance,
+                        onAppearanceChange = {
+                            appearance = it
+                            appearancePrefs.edit()
+                                .putString("theme", it.name)
+                                .apply()
+                        }
+                    )
                 }
             }
         }
@@ -150,7 +352,10 @@ private enum class MonologuePage(val title: String, val tab: String) {
 }
 
 @Composable
-fun AppScreen() {
+fun AppScreen(
+    appearance: AppAppearance = AppAppearance.BLUE,
+    onAppearanceChange: (AppAppearance) -> Unit = {}
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val bleManager = remember { MonologueService.ble(context.applicationContext) }
@@ -376,7 +581,7 @@ fun AppScreen() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(page.title, modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             if (page == MonologuePage.HELP) {
                 TextButton(onClick = { navigate(MonologuePage.valueOf(previousPageName)) }) { Text("Back") }
             } else {
@@ -460,7 +665,7 @@ fun AppScreen() {
                 onActivate = { activeVibe = it }
             )
         } else if (showDevice) {
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(if (selectedAddress.isBlank()) "No glasses selected" else selectedName, style = MaterialTheme.typography.titleLarge)
                     if (selectedAddress.isNotBlank()) Text(selectedAddress, style = MaterialTheme.typography.bodySmall)
@@ -470,7 +675,7 @@ fun AppScreen() {
                         bleConnected -> "Bluetooth connected — Wi-Fi setup required"
                         else -> "Offline — press BOOT or RESET"
                     }
-                    Text(connectionText, color = if (bleConnected && captureUrl.isNotBlank()) Color(0xFF4ADE80) else Color.White)
+                    Text(connectionText, color = if (bleConnected && captureUrl.isNotBlank()) (if (appearance == AppAppearance.LIGHT) Color(0xFF16733B) else Color(0xFF4ADE80)) else MaterialTheme.colorScheme.onSurface)
                     Text(status, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -555,12 +760,12 @@ fun AppScreen() {
                 dismissButton = { TextButton(onClick = { renameDialog = false }) { Text("Cancel") } }
             )
             if (connectionBusy && connectionJob != null) TextButton(onClick = { cancelConnection() }) { Text("Cancel connection") }
-            HorizontalDivider(color = Color(0xFF394250))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("Wi-Fi", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 value = wifiSsid,
                 onValueChange = { wifiSsid = it },
-                label = { Text("Wi-Fi SSID", color = Color.White) },
+                label = { Text("Wi-Fi SSID", color = MaterialTheme.colorScheme.onSurface) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = darkTextFieldColors()
             )
@@ -568,7 +773,7 @@ fun AppScreen() {
             OutlinedTextField(
                 value = wifiPassword,
                 onValueChange = { wifiPassword = it },
-                label = { Text("Wi-Fi Password", color = Color.White) },
+                label = { Text("Wi-Fi Password", color = MaterialTheme.colorScheme.onSurface) },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 colors = darkTextFieldColors()
@@ -607,7 +812,7 @@ fun AppScreen() {
                 Text("Set Up Glasses Wi-Fi")
             }
 
-            HorizontalDivider(color = Color(0xFF394250))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("Press either BOOT or RESET to wake the glasses.", style = MaterialTheme.typography.bodySmall)
 
             Button(
@@ -656,19 +861,27 @@ fun AppScreen() {
             ) {
                 Text("Disconnect")
             }
-            HorizontalDivider(color = Color(0xFF394250))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
                 text = if (captureUrl.isBlank()) {
                     "Capture URL: not available yet"
                 } else {
                     "Capture URL: $captureUrl"
                 },
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium
             )
 
 
         } else if (showSettings) {
+            AppearanceSetting(
+                appearance = appearance,
+                onChange = onAppearanceChange
+            )
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
             Text("Camera source", style = MaterialTheme.typography.titleLarge)
             ToggleSetting("Use phone camera (test mode)", phoneCameraMode, !running) {
                 phoneCameraMode = it
@@ -918,7 +1131,7 @@ fun AppScreen() {
                 activeVibe?.interval ?: captureInterval, activeVibe?.words ?: responseWords,
                 speechSpeed, maxAhead, false, batterySaver
             )
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(if (batterySaver) "Battery saver estimate" else "Normal mode estimate", style = MaterialTheme.typography.titleMedium)
                     Text(String.format(Locale.US, "%.1f–%.1f hours", estimate.first, estimate.second), style = MaterialTheme.typography.headlineSmall)
@@ -1005,7 +1218,7 @@ fun AppScreen() {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF172844)
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -1019,15 +1232,15 @@ fun AppScreen() {
                         phoneCameraMode ->
                             "Phone camera selected — no glasses needed" to MaterialTheme.colorScheme.primary
                         connectionBusy ->
-                            "Connecting / configuring glasses..." to Color(0xFFEAB54F)
+                            "Connecting / configuring glasses..." to (if (appearance == AppAppearance.LIGHT) Color(0xFF986500) else Color(0xFFEAB54F))
                         status.startsWith("Sleep acknowledged") ->
-                            "Glasses sleeping" to Color(0xFF9CA3AF)
+                            "Glasses sleeping" to (if (appearance == AppAppearance.LIGHT) Color(0xFF626262) else Color(0xFF9CA3AF))
                         bleConnected && captureUrl.isNotBlank() ->
-                            "Bluetooth connected - camera address ready" to Color(0xFF4ADE80)
+                            "Bluetooth connected - camera address ready" to (if (appearance == AppAppearance.LIGHT) Color(0xFF16733B) else Color(0xFF4ADE80))
                         bleConnected ->
-                            "Bluetooth connected - Wi-Fi setup required" to Color(0xFFEAB54F)
+                            "Bluetooth connected - Wi-Fi setup required" to (if (appearance == AppAppearance.LIGHT) Color(0xFF986500) else Color(0xFFEAB54F))
                         else ->
-                            "Glasses offline – press BOOT or RESET" to Color(0xFFF87171)
+                            "Glasses offline – press BOOT or RESET" to (if (appearance == AppAppearance.LIGHT) Color(0xFFB42318) else Color(0xFFF87171))
                     }
                     Text(
                         text = "● $connectionLabel",
@@ -1042,7 +1255,7 @@ fun AppScreen() {
                 onValueChange = { prompt = it; prefs.edit().putString("prompt", it).apply() },
                 enabled = !running,
                 placeholder = { Text("Optional custom instructions") },
-                label = { Text("Custom prompt", color = Color.White) },
+                label = { Text("Custom prompt", color = MaterialTheme.colorScheme.onSurface) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = darkTextFieldColors(),
                 keyboardOptions = KeyboardOptions.Default
@@ -1101,7 +1314,7 @@ fun AppScreen() {
             }
 
             Spacer(Modifier.height(4.dp))
-            HorizontalDivider(color = Color(0xFF394250))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Button(
                 onClick = { startSession(true) },
                 enabled = !running && (phoneCameraMode || !connectionBusy),
@@ -1117,7 +1330,7 @@ fun AppScreen() {
                 } else {
                     "Currently speaking: $currentSpokenText"
                 },
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1130,7 +1343,7 @@ fun AppScreen() {
                 } else {
                     "Last response: $lastResponse"
                 },
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1164,7 +1377,7 @@ fun AppScreen() {
         }
         }
 
-        NavigationBar(containerColor = Color(0xFF172844)) {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
             listOf(
                 MonologuePage.HOME to R.drawable.nav_home,
                 MonologuePage.VIBE to R.drawable.nav_vibe,
@@ -1179,11 +1392,11 @@ fun AppScreen() {
                     label = { Text(target.tab, fontSize = 11.sp, maxLines = 1) },
                     alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF0B1220),
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
                         indicatorColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = Color(0xFFBBC5D5),
-                        unselectedTextColor = Color(0xFFBBC5D5)
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 )
             }
@@ -1196,7 +1409,7 @@ fun AppScreen() {
 
 @Composable
 private fun VibeOverride(label: String, effective: String, standard: String, mode: String) {
-    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF172844))) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(10.dp)) {
             Text("Vibe override · $label: $effective", color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.titleSmall)
@@ -1223,19 +1436,19 @@ private fun ToggleSetting(label: String, checked: Boolean, enabled: Boolean, onC
 
 @Composable
 private fun darkTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
-    focusedBorderColor = Color.White,
-    unfocusedBorderColor = Color.White,
-    focusedLabelColor = Color.White,
-    unfocusedLabelColor = Color.White,
-    cursorColor = Color.White,
-    focusedContainerColor = Color(0xFF172844),
-    unfocusedContainerColor = Color(0xFF172844)
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedBorderColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface,
+    focusedLabelColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurface,
+    cursorColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface
 )
 
 @Composable
 private fun whiteButtonColors() = ButtonDefaults.buttonColors(
-    containerColor = Color(0xFF60A5FA),
-    contentColor = Color.Black
+    containerColor = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary
 )
