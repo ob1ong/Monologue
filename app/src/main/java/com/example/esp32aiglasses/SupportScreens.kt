@@ -100,7 +100,7 @@ internal fun MonologueHelp(onOpenSupport: () -> Unit) {
         }
     }
     monologueHelpSections.forEachIndexed { index, (title, body) ->
-        var expanded by rememberSaveable(index) { mutableStateOf(index == 0) }
+        var expanded by rememberSaveable(index) { mutableStateOf(false) }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
