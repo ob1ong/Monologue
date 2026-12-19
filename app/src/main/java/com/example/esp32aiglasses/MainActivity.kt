@@ -664,9 +664,7 @@ fun AppScreen(
                             vibeStore.activate(mode.id)
                             activeVibe = vibeStore.active()
                             activeVibe?.let {
-                                if (promptExperienceId != it.id) {
-                                    applyExperiencePrompt(it)
-                                }
+                                applyExperiencePrompt(it)
                             }
                             modeMenuOpen = false
                         })

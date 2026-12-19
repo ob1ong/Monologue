@@ -848,6 +848,7 @@ internal fun VibeCodeScreen(
         onClick = {
             try {
                 store.activateMany(selectedIds)
+                store.active()?.let(onRecommendedPrompt)
                 onActivate(store.active())
                 message =
                     "${selectedIds.size} experiences activated"
