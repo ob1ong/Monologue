@@ -479,7 +479,8 @@ internal fun VibeCodeScreen(
     store: VibeStore,
     running: Boolean,
     onTest: (VibeExperience) -> Unit,
-    onActivate: (VibeExperience?) -> Unit
+    onActivate: (VibeExperience?) -> Unit,
+    onRecommendedPrompt: (VibeExperience) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val engine = remember { VibeCodeEngine() }
@@ -547,6 +548,7 @@ internal fun VibeCodeScreen(
                     draft = engine.generate(
                         apiKey, request, draft
                     )
+                    draft?.let(onRecommendedPrompt)
                     message = "Review your experience."
                 } catch (e: CancellationException) {
                     throw e
@@ -596,11 +598,26 @@ internal fun VibeCodeScreen(
                     enabled = !busy && !running,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(mode.prompt)
+                OutlinedTextField(
+                    value = mode.prompt,
+                    onValueChange = {
+                        val updated = mode.copy(prompt = it.take(48000))
+                        draft = updated
+                        onRecommendedPrompt(updated)
+                    },
+                    label = { Text("Recommended prompt") },
+                    supportingText = {
+                        Text("Automatically synced to Custom prompt")
+                    },
+                    minLines = 4,
+                    enabled = !busy && !running,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 OutlinedButton(
                     onClick = { onTest(mode) },
-                    enabled = !running && !busy && apiKey.isNotBlank(),
+                    enabled = !running && !busy && apiKey.isNotBlank() &&
+                        mode.prompt.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Test experience (single capture)") }
 
@@ -677,7 +694,8 @@ internal fun VibeCodeScreen(
 
                 Button(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !running && !busy && mode.name.isNotBlank(),
+                    enabled = !running && !busy &&
+                        mode.name.isNotBlank() && mode.prompt.isNotBlank(),
                     onClick = {
                         try {
                             store.save(mode.copy(name = mode.name.trim()))
@@ -696,7 +714,8 @@ internal fun VibeCodeScreen(
 
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !running && !busy && mode.name.isNotBlank(),
+                    enabled = !running && !busy &&
+                        mode.name.isNotBlank() && mode.prompt.isNotBlank(),
                     onClick = {
                         try {
                             store.save(mode.copy(name = mode.name.trim()))
@@ -915,6 +934,7 @@ internal fun VibeCodeScreen(
                                 modes,
                                 mergeName.trim()
                             )
+                            draft?.let(onRecommendedPrompt)
 
                             showMerge = false
                             request = ""

@@ -398,6 +398,18 @@ fun AppScreen(
     val prefs = remember { context.getSharedPreferences("monologue_settings", Context.MODE_PRIVATE) }
     var phoneCameraMode by remember { mutableStateOf(prefs.getBoolean("phone_camera_test_mode", false)) }
     var prompt by remember { mutableStateOf(prefs.getString("prompt", "").orEmpty()) }
+    var promptExperienceId by remember {
+        mutableStateOf(prefs.getString("prompt_experience_id", "").orEmpty())
+    }
+
+    fun applyExperiencePrompt(mode: VibeExperience) {
+        prompt = mode.prompt
+        promptExperienceId = mode.id
+        prefs.edit()
+            .putString("prompt", prompt)
+            .putString("prompt_experience_id", promptExperienceId)
+            .apply()
+    }
     var captureInterval by remember { mutableStateOf(prefs.getInt("interval", MonologueDefaults.CAPTURE_INTERVAL).coerceIn(0, 60)) }
     var responseWords by remember { mutableStateOf(prefs.getInt("words", MonologueDefaults.RESPONSE_WORDS).coerceIn(10, 100)) }
     var maxAhead by remember { mutableStateOf(prefs.getInt("ahead", MonologueDefaults.MAX_AHEAD).coerceIn(0, 5)) }
@@ -531,7 +543,17 @@ fun AppScreen(
     fun sessionConfig(mode: VibeExperience?, captureOnce: Boolean): SessionConfig =
         SessionConfig(
             apiKey.trim(), captureUrl,
-            listOfNotNull(mode?.instructions(), prompt.takeIf { it.isNotBlank() }).joinToString("\n\n"),
+            when {
+                mode == null -> prompt
+                promptExperienceId == mode.id ->
+                    mode.copy(prompt = prompt).instructions()
+                promptExperienceId.isNotBlank() ->
+                    mode.instructions()
+                else -> listOfNotNull(
+                    mode.instructions(),
+                    prompt.takeIf { it.isNotBlank() }
+                ).joinToString("\n\n")
+            },
             mode?.interval ?: captureInterval, mode?.words ?: responseWords,
             maxAhead, speechSpeed, speechPitch, memoryCount,
             mode?.onlyChanged ?: onlyChanged, voiceName,
@@ -641,6 +663,11 @@ fun AppScreen(
                         DropdownMenuItem(text = { Text(mode.name) }, onClick = {
                             vibeStore.activate(mode.id)
                             activeVibe = vibeStore.active()
+                            activeVibe?.let {
+                                if (promptExperienceId != it.id) {
+                                    applyExperiencePrompt(it)
+                                }
+                            }
                             modeMenuOpen = false
                         })
                     }
@@ -677,7 +704,17 @@ fun AppScreen(
             VibeCodeScreen(
                 apiKey, vibeStore, running,
                 onTest = { mode -> openTest(mode, singleOnly = true) },
-                onActivate = { activeVibe = it }
+                onRecommendedPrompt = { applyExperiencePrompt(it) },
+                onActivate = { mode ->
+                    val previous = activeVibe
+                    activeVibe = mode
+                    if (mode != null &&
+                        (previous?.id != mode.id || previous?.prompt != mode.prompt) &&
+                        (promptExperienceId != mode.id || mode.id == "active_stack")
+                    ) {
+                        applyExperiencePrompt(mode)
+                    }
+                }
             )
         } else if (showDevice) {
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1200,7 +1237,7 @@ fun AppScreen(
                 confirmButton = {
                     TextButton(onClick = {
                 captureInterval = MonologueDefaults.CAPTURE_INTERVAL; responseWords = MonologueDefaults.RESPONSE_WORDS; maxAhead = MonologueDefaults.MAX_AHEAD; memoryCount = MonologueDefaults.MEMORY_COUNT
-                speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""
+                speechSpeed = 1f; speechPitch = 1f; voiceName = ""; prompt = ""; promptExperienceId = ""
                 aiVoice = false; aiVoiceName = "marin"
                 aiVoiceStyle = "Speak calmly and naturally."
                 aiFallback = true
