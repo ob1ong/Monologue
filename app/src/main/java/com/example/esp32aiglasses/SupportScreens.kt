@@ -73,10 +73,7 @@ internal fun ObservationHistory(
     )
 }
 
-@Composable
-internal fun MonologueHelp() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val sections = listOf(
+internal val monologueHelpSections = listOf(
         "Getting started" to "In Settings, enter and save your OpenAI API key. In Device, find your glasses, select them, and set up Wi-Fi. Return Home when the camera address is ready. Allow Android's Bluetooth and notification permissions when asked.",
         "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. Glasses sessions can continue while the screen is off via a foreground notification. Phone sessions stop when the app is backgrounded.",
         "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences override capture interval, response length and scene-change setting; Settings displays their effective values. Switch modes directly from Home or stack experiences in Vibe Code. Duplicate creates a new editable copy. Test an experience before saving or activating it.",
@@ -88,7 +85,21 @@ internal fun MonologueHelp() {
         "Troubleshooting" to "If the glasses are offline, press BOOT or RESET to wake them, check Bluetooth permissions and use Device to reconnect. If Wi-Fi is not ready, check the network name and password. If analysis fails, check internet access and your saved API key. Lower camera resolution if image capture is unreliable.",
         "Privacy and API costs" to "Monologue sends camera images and relevant instructions to OpenAI using your key; natural AI speech and Vibe Code also use the API. Charges depend on your OpenAI usage and selected features. The app does not record microphone audio. Capture only where appropriate and respect others' privacy."
     )
-    sections.forEachIndexed { index, (title, body) ->
+
+@Composable
+internal fun MonologueHelp(onOpenSupport: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("AI Support", style = MaterialTheme.typography.titleLarge)
+            Text("Ask questions and troubleshoot issues with Monologue.")
+            Text("Uses your OpenAI API key. Usage charges may apply.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onOpenSupport, modifier = Modifier.fillMaxWidth()) {
+                Text("Open AI Support")
+            }
+        }
+    }
+    monologueHelpSections.forEachIndexed { index, (title, body) ->
         var expanded by rememberSaveable(index) { mutableStateOf(index == 0) }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
@@ -104,6 +115,6 @@ internal fun MonologueHelp() {
     }
     TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ai-monologue.netlify.app/"))) }
-    }) { Text("Visit Monologue website") }
+    }) { Text("Monologue Website") }
     Text("Monologue 2.4.1", style = MaterialTheme.typography.bodySmall)
 }

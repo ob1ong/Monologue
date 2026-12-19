@@ -376,6 +376,8 @@ fun AppScreen(
     val keyStore = remember { SecureKeyStore(context) }
     val vibeStore = remember { VibeStore(context) }
     var apiKey by remember { mutableStateOf(keyStore.load()) }
+    var showAiSupport by rememberSaveable { mutableStateOf(false) }
+    var supportMessages by remember { mutableStateOf<List<SupportMessage>>(emptyList()) }
     var keyStatus by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
     var activeVibe by remember { mutableStateOf(vibeStore.active()) }
@@ -572,6 +574,20 @@ fun AppScreen(
         onDispose { voicePreview.shutdown() }
     }
 
+    if (showAiSupport && page == MonologuePage.HELP) {
+        AiSupportScreen(
+            apiKey = apiKey,
+            messages = supportMessages,
+            onMessagesChanged = { supportMessages = it },
+            onBack = { showAiSupport = false },
+            onOpenSettings = {
+                showAiSupport = false
+                navigate(MonologuePage.SETTINGS)
+            }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().statusBarsPadding()
     ) {
@@ -633,7 +649,7 @@ fun AppScreen(
         }
 
         if (page == MonologuePage.HELP) {
-            MonologueHelp()
+            MonologueHelp(onOpenSupport = { showAiSupport = true })
         } else if (page == MonologuePage.HISTORY) {
             val observations by MonologueService.observations
             ObservationHistory(

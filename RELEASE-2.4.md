@@ -30,3 +30,10 @@ Visual-change filtering is enabled by default with a threshold of 12 (previously
 ### Phone feature parity
 
 The foreground phone camera session and the glasses service now share a single commentary loop. Phone sessions support response pre-buffering, context memory, stale-speech interruption, scene-change filtering and refresh, retries, configured voice and speed, response length and capture delay. Normal phone observations enter History with a phone source label; individual experience previews do not. CameraX captures JPEG stills in memory rather than low-resolution preview snapshots; configured resolution is requested and images are sized within that limit, and compression is applied. Phone image rotation/mirroring are independent from glasses orientation. ESP32 battery, sleep, Bluetooth and background features remain hardware-specific; phone mode stops on leaving the screen.
+
+### AI Support (proposed next update)
+- Help opens a separate text support chat using the configured customer OpenAI key.
+- Existing Help content is also the assistant's reference guide; the website link keeps its address hidden.
+- Chat uses gpt-4.1-mini, sends only support conversation text and the bundled guide, and requests no API storage. It does not send camera images, observation history, Wi-Fi credentials or diagnostics automatically.
+- Support conversation is kept in memory while the activity is alive. Clear Chat requires confirmation and only affects the chat.
+- Without an API key the offline guide remains available.
