@@ -79,6 +79,7 @@ internal fun AiSupportScreen(
 ) {
     val client = remember { AiSupportClient() }
     val scope = rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val listState = rememberLazyListState()
     var draft by rememberSaveable { mutableStateOf("") }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -101,6 +102,7 @@ internal fun AiSupportScreen(
         if (question.isEmpty() || apiKey.isBlank() || pending != null) return
         val next = messages + SupportMessage("user", question)
         pending = question
+        focusManager.clearFocus()
         error = ""
         draft = ""
         scope.launch {
