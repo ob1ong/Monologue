@@ -480,6 +480,7 @@ internal fun VibeCodeScreen(
     running: Boolean,
     onTest: (VibeExperience) -> Unit,
     onActivate: (VibeExperience?) -> Unit,
+    onResetPrompt: () -> Unit,
     onRecommendedPrompt: (VibeExperience) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -1028,6 +1029,7 @@ internal fun VibeCodeScreen(
             store.activateMany(emptyList())
             selectedIds = emptyList()
             onActivate(null)
+            onResetPrompt()
             message = "Standard experience restored"
         }
     ) { Text("Reset to standard experience") }

@@ -402,6 +402,15 @@ fun AppScreen(
         mutableStateOf(prefs.getString("prompt_experience_id", "").orEmpty())
     }
 
+    fun clearExperiencePrompt() {
+        prompt = ""
+        promptExperienceId = ""
+        prefs.edit()
+            .remove("prompt")
+            .remove("prompt_experience_id")
+            .apply()
+    }
+
     fun applyExperiencePrompt(mode: VibeExperience) {
         prompt = mode.prompt
         promptExperienceId = mode.id
@@ -657,6 +666,7 @@ fun AppScreen(
                     DropdownMenuItem(text = { Text("Standard") }, onClick = {
                         vibeStore.activate(null)
                         activeVibe = null
+                        clearExperiencePrompt()
                         modeMenuOpen = false
                     })
                     vibeStore.all().forEach { mode ->
@@ -703,6 +713,7 @@ fun AppScreen(
                 apiKey, vibeStore, running,
                 onTest = { mode -> openTest(mode, singleOnly = true) },
                 onRecommendedPrompt = { applyExperiencePrompt(it) },
+                onResetPrompt = { clearExperiencePrompt() },
                 onActivate = { mode ->
                     val previous = activeVibe
                     activeVibe = mode
