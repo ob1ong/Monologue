@@ -1191,6 +1191,7 @@ internal fun VibeCodeScreen(
 }
 
 
+
 @Composable
 private fun ExperienceOverrideEditor(
     options: VibeOverrides,
@@ -1200,144 +1201,290 @@ private fun ExperienceOverrideEditor(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    TextButton(onClick = { expanded = !expanded }) {
-        Text(
-            "Setting overrides (${options.summary().size}) " +
-                if (expanded) "▴" else "▾"
+    if (options.speechSpeed != null) {
+        VibeNumberOverride(
+            "Speech speed",
+            options.speechSpeed?.toFloat(),
+            1f, 0.5f, 2f, 0.1f, enabled
+        ) { onChange(options.copy(speechSpeed = it)) }
+    }
+
+    if (options.speechPitch != null) {
+        VibeNumberOverride(
+            "Speech pitch",
+            options.speechPitch?.toFloat(),
+            1f, 0.5f, 2f, 0.1f, enabled
+        ) { onChange(options.copy(speechPitch = it)) }
+    }
+
+    if (options.memoryCount != null) {
+        VibeNumberOverride(
+            "Context memory",
+            options.memoryCount?.toFloat(),
+            3f, 0f, 10f, 1f, enabled
+        ) { onChange(options.copy(memoryCount = it?.toInt())) }
+    }
+
+    if (options.maxAhead != null) {
+        VibeNumberOverride(
+            "Responses loaded ahead",
+            options.maxAhead?.toFloat(),
+            0f, 0f, 5f, 1f, enabled
+        ) { onChange(options.copy(maxAhead = it?.toInt())) }
+    }
+
+    if (options.sceneThreshold != null) {
+        VibeNumberOverride(
+            "Scene-change threshold",
+            options.sceneThreshold?.toFloat(),
+            15f, 5f, 30f, 1f, enabled
+        ) { onChange(options.copy(sceneThreshold = it?.toInt())) }
+    }
+
+    if (options.maxSceneSilence != null) {
+        VibeNumberOverride(
+            "Maximum silence (seconds)",
+            options.maxSceneSilence?.toFloat(),
+            60f, 10f, 120f, 1f, enabled
+        ) { onChange(options.copy(maxSceneSilence = it?.toInt())) }
+    }
+
+    if (options.cameraQuality != null) {
+        VibeNumberOverride(
+            "JPEG compression",
+            options.cameraQuality?.toFloat(),
+            15f, 10f, 40f, 1f, enabled
+        ) { onChange(options.copy(cameraQuality = it?.toInt())) }
+    }
+
+    if (options.cameraResolution != null) {
+        VibeChoiceOverride(
+            "Camera resolution", options.cameraResolution,
+            listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA").map { it to it }, enabled
+        ) { onChange(options.copy(cameraResolution = it)) }
+    }
+
+    if (options.batterySaver != null) {
+        VibeChoiceOverride(
+            "Battery saver", options.batterySaver,
+            listOf(true to "On", false to "Off"), enabled
+        ) { onChange(options.copy(batterySaver = it)) }
+    }
+
+    if (options.voiceName != null) {
+        VibeChoiceOverride(
+            "Android voice", options.voiceName,
+            (listOf("" to "System default") + androidVoices.map { it to it }).distinct(), enabled
+        ) { onChange(options.copy(voiceName = it)) }
+    }
+
+    if (options.aiVoice != null) {
+        VibeChoiceOverride(
+            "Natural AI voice", options.aiVoice,
+            listOf(true to "On", false to "Off"), enabled
+        ) { onChange(options.copy(aiVoice = it)) }
+    }
+
+    if (options.aiVoiceName != null) {
+        VibeChoiceOverride(
+            "AI voice", options.aiVoiceName,
+            AiVoiceClient.voices.map { it to it }, enabled
+        ) { onChange(options.copy(aiVoiceName = it)) }
+    }
+
+    if (options.aiFallback != null) {
+        VibeChoiceOverride(
+            "Android voice fallback", options.aiFallback,
+            listOf(true to "On", false to "Off"), enabled
+        ) { onChange(options.copy(aiFallback = it)) }
+    }
+
+    options.aiVoiceStyle?.let { style ->
+        Row {
+            Text("AI voice instructions", Modifier.weight(1f))
+            TextButton(
+                enabled = enabled,
+                onClick = {
+                    onChange(options.copy(aiVoiceStyle = null))
+                }
+            ) { Text("Use global") }
+        }
+
+        OutlinedTextField(
+            value = style,
+            onValueChange = {
+                onChange(options.copy(aiVoiceStyle = it.take(1500)))
+            },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 
-    options.summary().forEach {
-        Text(it, style = MaterialTheme.typography.bodySmall)
+    if (options.aiVoice == true) {
+        Text(
+            "AI speech may incur additional API charges.",
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 
-    if (expanded) {
-        Text(
-            "Overrides apply only to this experience. " +
-                "Use global settings to inherit your normal preferences.",
-            style = MaterialTheme.typography.bodySmall
-        )
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            enabled = enabled && options.summary().size < 14,
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("+ Add setting override")
+        }
 
-        Text(
-            "AI speech may incur additional API charges. " +
-                "Pitch applies only to Android speech. " +
-                "Battery saver applies only to glasses.",
-            style = MaterialTheme.typography.bodySmall
-        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
 
-            VibeNumberOverride(
-                "Speech speed", options.speechSpeed?.toFloat(),
-                1.0f, 0.5f, 2.0f, 0.1f, enabled
-            ) { onChange(options.copy(speechSpeed = it)) }
-
-
-            VibeNumberOverride(
-                "Speech pitch", options.speechPitch?.toFloat(),
-                1.0f, 0.5f, 2.0f, 0.1f, enabled
-            ) { onChange(options.copy(speechPitch = it)) }
-
-
-            VibeNumberOverride(
-                "Context memory", options.memoryCount?.toFloat(),
-                3f, 0f, 10f, 1f, enabled
-            ) { onChange(options.copy(memoryCount = it?.toInt())) }
-
-
-            VibeNumberOverride(
-                "Responses loaded ahead", options.maxAhead?.toFloat(),
-                0f, 0f, 5f, 1f, enabled
-            ) { onChange(options.copy(maxAhead = it?.toInt())) }
-
-
-            VibeNumberOverride(
-                "Scene-change threshold", options.sceneThreshold?.toFloat(),
-                15f, 5f, 30f, 1f, enabled
-            ) { onChange(options.copy(sceneThreshold = it?.toInt())) }
-
-
-            VibeNumberOverride(
-                "Maximum silence (seconds)", options.maxSceneSilence?.toFloat(),
-                60f, 10f, 120f, 1f, enabled
-            ) { onChange(options.copy(maxSceneSilence = it?.toInt())) }
-
-
-            VibeNumberOverride(
-                "JPEG compression", options.cameraQuality?.toFloat(),
-                15f, 10f, 40f, 1f, enabled
-            ) { onChange(options.copy(cameraQuality = it?.toInt())) }
-
-
-            VibeChoiceOverride(
-                "Camera resolution", options.cameraResolution,
-                listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
-                    .map { it to it }, enabled
-            ) { onChange(options.copy(cameraResolution = it)) }
-
-
-            VibeChoiceOverride(
-                "Battery saver", options.batterySaver,
-                listOf(true to "On", false to "Off"), enabled
-            ) { onChange(options.copy(batterySaver = it)) }
-
-
-            VibeChoiceOverride(
-                "Android voice", options.voiceName,
-                (listOf("" to "System default") +
-                    androidVoices.map { it to it }).distinct(),
-                enabled
-            ) { onChange(options.copy(voiceName = it)) }
-
-
-            VibeChoiceOverride(
-                "Natural AI voice", options.aiVoice,
-                listOf(true to "On", false to "Off"), enabled
-            ) { onChange(options.copy(aiVoice = it)) }
-
-
-            VibeChoiceOverride(
-                "AI voice", options.aiVoiceName,
-                AiVoiceClient.voices.map { it to it }, enabled
-            ) { onChange(options.copy(aiVoiceName = it)) }
-
-
-            Row {
-                Text("Override AI voice instructions", Modifier.weight(1f))
-                Switch(
-                    checked = options.aiVoiceStyle != null,
-                    enabled = enabled,
-                    onCheckedChange = {
-                        onChange(options.copy(
-                            aiVoiceStyle = if (it) "Speak naturally." else null
-                        ))
+            if (options.speechSpeed == null) {
+                DropdownMenuItem(
+                    text = { Text("Speech speed") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(speechSpeed = 1f))
                     }
                 )
             }
-            options.aiVoiceStyle?.let { style ->
-                OutlinedTextField(
-                    value = style,
-                    onValueChange = {
-                        onChange(options.copy(aiVoiceStyle = it.take(1500)))
-                    },
-                    label = { Text("AI voice instructions") },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth()
+
+            if (options.speechPitch == null) {
+                DropdownMenuItem(
+                    text = { Text("Speech pitch") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(speechPitch = 1f))
+                    }
                 )
             }
 
+            if (options.memoryCount == null) {
+                DropdownMenuItem(
+                    text = { Text("Context memory") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(memoryCount = 3))
+                    }
+                )
+            }
 
-            VibeChoiceOverride(
-                "Android voice fallback", options.aiFallback,
-                listOf(true to "On", false to "Off"), enabled
-            ) { onChange(options.copy(aiFallback = it)) }
+            if (options.maxAhead == null) {
+                DropdownMenuItem(
+                    text = { Text("Responses loaded ahead") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(maxAhead = 0))
+                    }
+                )
+            }
 
-        OutlinedButton(
-            enabled = enabled,
-            onClick = { onChange(VibeOverrides()) }
-        ) {
-            Text("Clear all optional overrides")
+            if (options.sceneThreshold == null) {
+                DropdownMenuItem(
+                    text = { Text("Scene-change threshold") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(sceneThreshold = 15))
+                    }
+                )
+            }
+
+            if (options.maxSceneSilence == null) {
+                DropdownMenuItem(
+                    text = { Text("Maximum silence (seconds)") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(maxSceneSilence = 60))
+                    }
+                )
+            }
+
+            if (options.cameraQuality == null) {
+                DropdownMenuItem(
+                    text = { Text("JPEG compression") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(cameraQuality = 15))
+                    }
+                )
+            }
+
+            if (options.cameraResolution == null) {
+                DropdownMenuItem(
+                    text = { Text("Camera resolution") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(cameraResolution = "VGA"))
+                    }
+                )
+            }
+
+            if (options.batterySaver == null) {
+                DropdownMenuItem(
+                    text = { Text("Battery saver") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(batterySaver = true))
+                    }
+                )
+            }
+
+            if (options.voiceName == null) {
+                DropdownMenuItem(
+                    text = { Text("Android voice") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(voiceName = ""))
+                    }
+                )
+            }
+
+            if (options.aiVoice == null) {
+                DropdownMenuItem(
+                    text = { Text("Natural AI voice") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(aiVoice = false))
+                    }
+                )
+            }
+
+            if (options.aiVoiceName == null) {
+                DropdownMenuItem(
+                    text = { Text("AI voice") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(aiVoiceName = "marin"))
+                    }
+                )
+            }
+
+            if (options.aiFallback == null) {
+                DropdownMenuItem(
+                    text = { Text("Android voice fallback") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(aiFallback = true))
+                    }
+                )
+            }
+
+            if (options.aiVoiceStyle == null) {
+                DropdownMenuItem(
+                    text = { Text("AI voice instructions") },
+                    onClick = {
+                        expanded = false
+                        onChange(options.copy(aiVoiceStyle = "Speak naturally."))
+                    }
+                )
+            }
+
         }
     }
 }
+
 
 @Composable
 private fun VibeNumberOverride(
@@ -1350,38 +1497,37 @@ private fun VibeNumberOverride(
     enabled: Boolean,
     onChange: (Float?) -> Unit
 ) {
+    if (value == null) return
+
+    Text(label)
+
     Row {
         Text(
-            "$label: " + (value?.let {
-                if (step < 1f)
-                    String.format(java.util.Locale.US, "%.1f", it)
-                else it.toInt().toString()
-            } ?: "Global"),
-            Modifier.weight(1f)
+            if (step < 1f)
+                String.format(java.util.Locale.US, "%.1f", value)
+            else value.toInt().toString(),
+            modifier = Modifier.weight(1f)
         )
 
-        Switch(
-            checked = value != null,
+        TextButton(
             enabled = enabled,
-            onCheckedChange = {
-                onChange(if (it) initial else null)
-            }
-        )
+            onClick = { onChange(null) }
+        ) {
+            Text("Use global")
+        }
     }
 
-    if (value != null) {
-        Slider(
-            value = value.coerceIn(minimum, maximum),
-            onValueChange = {
-                val rounded = Math.round(it / step) * step
-                onChange(rounded.coerceIn(minimum, maximum))
-            },
-            valueRange = minimum..maximum,
-            steps = (Math.round((maximum - minimum) / step) - 1)
-                .coerceAtLeast(0),
-            enabled = enabled
-        )
-    }
+    Slider(
+        value = value.coerceIn(minimum, maximum),
+        onValueChange = {
+            val rounded = Math.round(it / step) * step
+            onChange(rounded.coerceIn(minimum, maximum))
+        },
+        valueRange = minimum..maximum,
+        steps = (Math.round((maximum - minimum) / step) - 1)
+            .coerceAtLeast(0),
+        enabled = enabled
+    )
 }
 
 @Composable
