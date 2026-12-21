@@ -239,15 +239,22 @@ internal fun combineExperiences(
     }
 
 
-    val mergedOverrides = JSONObject()
-    modes.forEach { mode ->
-        val options = mode.overrides.json()
-        val keys = options.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            mergedOverrides.put(key, options.get(key))
-        }
-    }
+    val mergedOverrides = VibeOverrides(
+        speechSpeed = modes.mapNotNull { it.overrides.speechSpeed }.lastOrNull(),
+        speechPitch = modes.mapNotNull { it.overrides.speechPitch }.lastOrNull(),
+        memoryCount = modes.mapNotNull { it.overrides.memoryCount }.lastOrNull(),
+        maxAhead = modes.mapNotNull { it.overrides.maxAhead }.lastOrNull(),
+        sceneThreshold = modes.mapNotNull { it.overrides.sceneThreshold }.lastOrNull(),
+        maxSceneSilence = modes.mapNotNull { it.overrides.maxSceneSilence }.lastOrNull(),
+        cameraQuality = modes.mapNotNull { it.overrides.cameraQuality }.lastOrNull(),
+        cameraResolution = modes.mapNotNull { it.overrides.cameraResolution }.lastOrNull(),
+        batterySaver = modes.mapNotNull { it.overrides.batterySaver }.lastOrNull(),
+        voiceName = modes.mapNotNull { it.overrides.voiceName }.lastOrNull(),
+        aiVoice = modes.mapNotNull { it.overrides.aiVoice }.lastOrNull(),
+        aiVoiceName = modes.mapNotNull { it.overrides.aiVoiceName }.lastOrNull(),
+        aiVoiceStyle = modes.mapNotNull { it.overrides.aiVoiceStyle }.lastOrNull(),
+        aiFallback = modes.mapNotNull { it.overrides.aiFallback }.lastOrNull()
+    )
 
     return VibeExperience(
         id = id,
@@ -264,7 +271,7 @@ internal fun combineExperiences(
         onlyChanged = modes.all { it.onlyChanged },
 
         controls = controls,
-        overrides = VibeOverrides.parse(mergedOverrides)
+        overrides = mergedOverrides
     )
 }
 
