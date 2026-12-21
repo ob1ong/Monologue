@@ -727,6 +727,8 @@ fun AppScreen(
             VibeCodeScreen(
                 apiKey, vibeStore, running,
                 androidVoices = voices,
+                globalAiVoice = aiVoice,
+                globalAiFallback = aiFallback,
                 onTest = { mode -> openTest(mode, singleOnly = true) },
                 onRecommendedPrompt = { applyExperiencePrompt(it) },
                 onResetPrompt = { clearExperiencePrompt() },

@@ -466,6 +466,12 @@ internal class VibeCodeEngine {
             Use the "overrides" object for these settings.
             Omit settings that should use global values.
             Do not enable a paid AI voice unless specifically requested.
+            Android and Natural AI voice are alternative engines.
+            If AI voice is requested, set aiVoice to true and use aiVoiceName.
+            If Android voice is requested, set aiVoice to false and use voiceName.
+            Do not choose an Android voice alongside AI voice unless
+            the user specifically requests an Android fallback voice.
+            Never choose a different language unless requested.
 
             Supported override keys:
             speechSpeed: number 0.5 to 2.0
@@ -622,7 +628,9 @@ internal fun VibeCodeScreen(
     onActivate: (VibeExperience?) -> Unit,
     onResetPrompt: () -> Unit,
     onRecommendedPrompt: (VibeExperience) -> Unit,
-    androidVoices: List<String> = emptyList()
+    androidVoices: List<String> = emptyList(),
+    globalAiVoice: Boolean = false,
+    globalAiFallback: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     val engine = remember { VibeCodeEngine() }
@@ -800,6 +808,8 @@ internal fun VibeCodeScreen(
                 ExperienceOverrideEditor(
                     options = mode.overrides,
                     androidVoices = androidVoices,
+                    globalAiVoice = globalAiVoice,
+                    globalAiFallback = globalAiFallback,
                     enabled = !busy && !running,
                     onChange = { draft = mode.copy(overrides = it) }
                 )
@@ -1196,6 +1206,8 @@ internal fun VibeCodeScreen(
 private fun ExperienceOverrideEditor(
     options: VibeOverrides,
     androidVoices: List<String>,
+    globalAiVoice: Boolean,
+    globalAiFallback: Boolean,
     enabled: Boolean,
     onChange: (VibeOverrides) -> Unit
 ) {
@@ -1271,35 +1283,54 @@ private fun ExperienceOverrideEditor(
         ) { onChange(options.copy(batterySaver = it)) }
     }
 
-    if (options.voiceName != null) {
-        VibeChoiceOverride(
-            "Android voice", options.voiceName,
-            (listOf("" to "System default") + androidVoices.map { it to it }).distinct(), enabled
-        ) { onChange(options.copy(voiceName = it)) }
-    }
 
-    if (options.aiVoice != null) {
+    val effectiveAiVoice = options.aiVoice ?: globalAiVoice
+    val effectiveFallback = options.aiFallback ?: globalAiFallback
+
+    val hasVoiceOverrides =
+        options.aiVoice != null ||
+        options.voiceName != null ||
+        options.aiVoiceName != null ||
+        options.aiVoiceStyle != null ||
+        options.aiFallback != null
+
+    if (hasVoiceOverrides) {
         VibeChoiceOverride(
-            "Natural AI voice", options.aiVoice,
-            listOf(true to "On", false to "Off"), enabled
+            "Voice engine", options.aiVoice,
+            listOf(
+                false to "Android voice",
+                true to "Natural AI voice"
+            ), enabled
         ) { onChange(options.copy(aiVoice = it)) }
+
+        if (effectiveAiVoice) {
+            VibeChoiceOverride(
+                "AI voice", options.aiVoiceName,
+                AiVoiceClient.voices.map { it to it },
+                enabled
+            ) { onChange(options.copy(aiVoiceName = it)) }
+
+            VibeChoiceOverride(
+                "Android fallback", options.aiFallback,
+                listOf(true to "On", false to "Off"),
+                enabled
+            ) { onChange(options.copy(aiFallback = it)) }
+        }
+
+        if (!effectiveAiVoice || effectiveFallback) {
+            VibeChoiceOverride(
+                if (effectiveAiVoice)
+                    "Android fallback voice"
+                else "Android voice",
+                options.voiceName,
+                (listOf("" to "System default") +
+                    androidVoices.map { it to it }).distinct(),
+                enabled
+            ) { onChange(options.copy(voiceName = it)) }
+        }
     }
 
-    if (options.aiVoiceName != null) {
-        VibeChoiceOverride(
-            "AI voice", options.aiVoiceName,
-            AiVoiceClient.voices.map { it to it }, enabled
-        ) { onChange(options.copy(aiVoiceName = it)) }
-    }
-
-    if (options.aiFallback != null) {
-        VibeChoiceOverride(
-            "Android voice fallback", options.aiFallback,
-            listOf(true to "On", false to "Off"), enabled
-        ) { onChange(options.copy(aiFallback = it)) }
-    }
-
-    options.aiVoiceStyle?.let { style ->
+    options.aiVoiceStyle?.takeIf { effectiveAiVoice }?.let { style ->
         Row {
             Text("AI voice instructions", Modifier.weight(1f))
             TextButton(
@@ -1320,7 +1351,7 @@ private fun ExperienceOverrideEditor(
         )
     }
 
-    if (options.aiVoice == true) {
+    if (hasVoiceOverrides && effectiveAiVoice) {
         Text(
             "AI speech may incur additional API charges.",
             style = MaterialTheme.typography.bodySmall
@@ -1431,47 +1462,17 @@ private fun ExperienceOverrideEditor(
                 )
             }
 
-            if (options.voiceName == null) {
+            if (!hasVoiceOverrides) {
                 DropdownMenuItem(
-                    text = { Text("Android voice") },
+                    text = { Text("Voice engine") },
                     onClick = {
                         expanded = false
-                        onChange(options.copy(voiceName = ""))
+                        onChange(options.copy(aiVoice = globalAiVoice))
                     }
                 )
             }
 
-            if (options.aiVoice == null) {
-                DropdownMenuItem(
-                    text = { Text("Natural AI voice") },
-                    onClick = {
-                        expanded = false
-                        onChange(options.copy(aiVoice = false))
-                    }
-                )
-            }
-
-            if (options.aiVoiceName == null) {
-                DropdownMenuItem(
-                    text = { Text("AI voice") },
-                    onClick = {
-                        expanded = false
-                        onChange(options.copy(aiVoiceName = "marin"))
-                    }
-                )
-            }
-
-            if (options.aiFallback == null) {
-                DropdownMenuItem(
-                    text = { Text("Android voice fallback") },
-                    onClick = {
-                        expanded = false
-                        onChange(options.copy(aiFallback = true))
-                    }
-                )
-            }
-
-            if (options.aiVoiceStyle == null) {
+            if (effectiveAiVoice && options.aiVoiceStyle == null) {
                 DropdownMenuItem(
                     text = { Text("AI voice instructions") },
                     onClick = {
