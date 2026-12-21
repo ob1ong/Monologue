@@ -238,7 +238,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
             }
             try {
                 check(speaker.awaitReady()) { "Speech engine is not available" }
-                speaker.configure(config.speechSpeed, config.speechPitch, config.voiceName)
+                speaker.configure(config)
                 if (!usePhone) {
                     message = "Applying glasses settings..."
                     withContext(Dispatchers.IO) {
@@ -368,7 +368,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                     TextButton(onClick = {
                         scope.launch {
                             if (speaker.awaitReady()) {
-                                speaker.configure(config.speechSpeed, config.speechPitch, config.voiceName)
+                                speaker.configure(config)
                                 speaker.stopSpeaking()
                                 speaker.speakQueued(response)
                             }

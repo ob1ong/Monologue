@@ -29,6 +29,13 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class SessionVoiceOptions(
+    val enabled: Boolean,
+    val name: String,
+    val style: String,
+    val fallback: Boolean
+)
+
 internal data class SessionConfig(
     val apiKey: String, val captureUrl: String, val prompt: String,
     val captureInterval: Int, val responseWords: Int, val maxAhead: Int,
@@ -36,7 +43,8 @@ internal data class SessionConfig(
     val onlyChanged: Boolean, val voiceName: String, val imageRotation: Int = 90, val imageMirror: Boolean = true,
     val cameraResolution: String = MonologueDefaults.CAMERA_RESOLUTION, val cameraQuality: Int = MonologueDefaults.CAMERA_QUALITY, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = "",
     val sceneThreshold: Int = MonologueDefaults.SCENE_THRESHOLD,
-    val maxSceneSilenceSeconds: Int = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS
+    val maxSceneSilenceSeconds: Int = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS,
+    val aiVoiceOptions: SessionVoiceOptions? = null
 )
 
 internal data class ObservationEntry(
@@ -172,7 +180,7 @@ class MonologueService : Service() {
         }
         try {
             if (!ttsSpeaker.awaitReady()) error("TTS failed to initialize")
-            ttsSpeaker.configure(c.speechSpeed, c.speechPitch, c.voiceName)
+            ttsSpeaker.configure(c)
             status.value = "Applying camera settings..."
             withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver, c.deviceAddress) }
             runCommentaryLoop(c, ttsSpeaker, client,
@@ -331,6 +339,7 @@ internal class QueueingTtsHelper(context: Context) {
     private var aiJob: kotlinx.coroutines.Job? = null
     private val aiQueue = java.util.ArrayDeque<String>()
     private var aiSpeed = 1f
+    private var sessionVoiceOptions: SessionVoiceOptions? = null
     private val voicePrefs = appContext.getSharedPreferences(
         "monologue_settings", Context.MODE_PRIVATE
     )
@@ -403,7 +412,13 @@ internal class QueueingTtsHelper(context: Context) {
         return ready.get()
     }
 
+    fun configure(config: SessionConfig) {
+        configure(config.speechSpeed, config.speechPitch, config.voiceName)
+        sessionVoiceOptions = config.aiVoiceOptions
+    }
+
     fun configure(speed: Float, pitch: Float, voiceName: String) {
+        sessionVoiceOptions = null
         aiSpeed = speed
         tts.setSpeechRate(speed)
         tts.setPitch(pitch)
@@ -414,7 +429,7 @@ internal class QueueingTtsHelper(context: Context) {
     fun speakQueued(text: String) {
         if (closed) return
 
-        if (voicePrefs.getBoolean("ai_voice_enabled", false)) {
+        if (sessionVoiceOptions?.enabled ?: voicePrefs.getBoolean("ai_voice_enabled", false)) {
             val id = UUID.randomUUID().toString()
             utteranceTexts[id] = text
             aiQueue.addLast(id)
@@ -446,10 +461,10 @@ internal class QueueingTtsHelper(context: Context) {
                     AiVoiceClient.speak(
                         SecureKeyStore(appContext).load(),
                         text,
-                        voicePrefs.getString(
-                            "ai_voice_name", "marin"
-                        ) ?: "marin",
-                        voicePrefs.getString(
+                        sessionVoiceOptions?.name ?: (
+                            voicePrefs.getString("ai_voice_name", "marin") ?: "marin"
+                        ),
+                        sessionVoiceOptions?.style ?: voicePrefs.getString(
                             "ai_voice_style",
                             "Speak calmly and naturally."
                         ).orEmpty(),
@@ -462,7 +477,7 @@ internal class QueueingTtsHelper(context: Context) {
                 }
 
                 if (!success &&
-                    voicePrefs.getBoolean("ai_voice_fallback", true) &&
+                    (sessionVoiceOptions?.fallback ?: voicePrefs.getBoolean("ai_voice_fallback", true)) &&
                     ready.get()
                 ) {
                     val result = tts.speak(

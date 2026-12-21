@@ -564,12 +564,27 @@ fun AppScreen(
                 ).joinToString("\n\n")
             },
             mode?.interval ?: captureInterval, mode?.words ?: responseWords,
-            maxAhead, speechSpeed, speechPitch, memoryCount,
-            mode?.onlyChanged ?: onlyChanged, voiceName,
+            mode?.overrides?.maxAhead ?: maxAhead,
+            mode?.overrides?.speechSpeed ?: speechSpeed,
+            mode?.overrides?.speechPitch ?: speechPitch,
+            mode?.overrides?.memoryCount ?: memoryCount,
+            mode?.onlyChanged ?: onlyChanged,
+            mode?.overrides?.voiceName ?: voiceName,
             if (phoneCameraMode) phoneRotation else imageRotation,
             if (phoneCameraMode) phoneMirror else imageMirror,
-            cameraResolution, cameraQuality, captureOnce, batterySaver, selectedAddress,
-            sceneThreshold = sceneThreshold, maxSceneSilenceSeconds = maxSceneSilence
+            mode?.overrides?.cameraResolution ?: cameraResolution,
+            mode?.overrides?.cameraQuality ?: cameraQuality,
+            captureOnce,
+            mode?.overrides?.batterySaver ?: batterySaver,
+            selectedAddress,
+            sceneThreshold = mode?.overrides?.sceneThreshold ?: sceneThreshold,
+            maxSceneSilenceSeconds = mode?.overrides?.maxSceneSilence ?: maxSceneSilence,
+            aiVoiceOptions = SessionVoiceOptions(
+                enabled = mode?.overrides?.aiVoice ?: aiVoice,
+                name = mode?.overrides?.aiVoiceName ?: aiVoiceName,
+                style = mode?.overrides?.aiVoiceStyle ?: aiVoiceStyle,
+                fallback = mode?.overrides?.aiFallback ?: aiFallback
+            )
         )
 
     fun openTest(mode: VibeExperience?, singleOnly: Boolean, autoRepeat: Boolean? = null) {
@@ -711,6 +726,7 @@ fun AppScreen(
         } else if (showVibe) {
             VibeCodeScreen(
                 apiKey, vibeStore, running,
+                androidVoices = voices,
                 onTest = { mode -> openTest(mode, singleOnly = true) },
                 onRecommendedPrompt = { applyExperiencePrompt(it) },
                 onResetPrompt = { clearExperiencePrompt() },
@@ -994,6 +1010,27 @@ fun AppScreen(
             }) { Text("Get an OpenAI API key") }
 
             Text("Capture and speech", style = MaterialTheme.typography.titleMedium)
+
+            activeVibe?.let { mode ->
+                val overrides = mode.overrides.summary()
+                if (overrides.isNotEmpty()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                "Active overrides: ${mode.name}",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            overrides.forEach {
+                                Text(it, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                "Edit these in Vibe Code. Settings below remain your global defaults.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
             Text("Stop the session to change these settings.", style = MaterialTheme.typography.bodySmall)
             activeVibe?.let { VibeOverride("Capture interval", "${it.interval}s", "${captureInterval}s", it.name) }
             IntegerSetting("Capture interval (seconds after each cycle)", captureInterval, 0, 60, 1, !running) {
@@ -1185,13 +1222,17 @@ fun AppScreen(
             }
             Text("Battery saver reduces Wi-Fi power. Applies at the next session start; no reset required.", style = MaterialTheme.typography.bodySmall)
             val estimate = estimateBatteryRuntime(
-                batteryCapacity, cameraResolution, cameraQuality,
+                batteryCapacity,
+                activeVibe?.overrides?.cameraResolution ?: cameraResolution,
+                activeVibe?.overrides?.cameraQuality ?: cameraQuality,
                 activeVibe?.interval ?: captureInterval, activeVibe?.words ?: responseWords,
-                speechSpeed, maxAhead, false, batterySaver
+                activeVibe?.overrides?.speechSpeed ?: speechSpeed,
+                activeVibe?.overrides?.maxAhead ?: maxAhead,
+                false, activeVibe?.overrides?.batterySaver ?: batterySaver
             )
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (batterySaver) "Battery saver estimate" else "Normal mode estimate", style = MaterialTheme.typography.titleMedium)
+                    Text(if (activeVibe?.overrides?.batterySaver ?: batterySaver) "Battery saver estimate" else "Normal mode estimate", style = MaterialTheme.typography.titleMedium)
                     Text(String.format(Locale.US, "%.1f–%.1f hours", estimate.first, estimate.second), style = MaterialTheme.typography.headlineSmall)
                     Text("Estimated runtime from full charge at $batteryCapacity mAh", style = MaterialTheme.typography.bodySmall)
                     Text("Illustrative connected-use estimate, not measured battery life. Excludes deep sleep and phone battery.", style = MaterialTheme.typography.bodySmall)

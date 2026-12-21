@@ -23,6 +23,77 @@ internal data class VibeControl(
     val effect: String
 )
 
+internal data class VibeOverrides(
+    val speechSpeed: Float? = null,
+    val speechPitch: Float? = null,
+    val memoryCount: Int? = null,
+    val maxAhead: Int? = null,
+    val sceneThreshold: Int? = null,
+    val maxSceneSilence: Int? = null,
+    val cameraQuality: Int? = null,
+    val cameraResolution: String? = null,
+    val batterySaver: Boolean? = null,
+    val voiceName: String? = null,
+    val aiVoice: Boolean? = null,
+    val aiVoiceName: String? = null,
+    val aiVoiceStyle: String? = null,
+    val aiFallback: Boolean? = null
+) {
+    fun json(): JSONObject = JSONObject().apply {
+        speechSpeed?.let { put("speechSpeed", it) }
+        speechPitch?.let { put("speechPitch", it) }
+        memoryCount?.let { put("memoryCount", it) }
+        maxAhead?.let { put("maxAhead", it) }
+        sceneThreshold?.let { put("sceneThreshold", it) }
+        maxSceneSilence?.let { put("maxSceneSilence", it) }
+        cameraQuality?.let { put("cameraQuality", it) }
+        cameraResolution?.let { put("cameraResolution", it) }
+        batterySaver?.let { put("batterySaver", it) }
+        voiceName?.let { put("voiceName", it) }
+        aiVoice?.let { put("aiVoice", it) }
+        aiVoiceName?.let { put("aiVoiceName", it) }
+        aiVoiceStyle?.let { put("aiVoiceStyle", it) }
+        aiFallback?.let { put("aiFallback", it) }
+    }
+
+    fun summary(): List<String> = buildList {
+        speechSpeed?.let { add("Speech speed: " + (String.format(java.util.Locale.US, "%.1fx", it))) }
+        speechPitch?.let { add("Speech pitch: " + (String.format(java.util.Locale.US, "%.1fx", it))) }
+        memoryCount?.let { add("Context memory: " + (it.toString())) }
+        maxAhead?.let { add("Responses loaded ahead: " + (it.toString())) }
+        sceneThreshold?.let { add("Scene-change threshold: " + (it.toString())) }
+        maxSceneSilence?.let { add("Maximum silence (seconds): " + (it.toString())) }
+        cameraQuality?.let { add("JPEG compression: " + (it.toString())) }
+        cameraResolution?.let { add("Camera resolution: " + (it.toString())) }
+        batterySaver?.let { add("Battery saver: " + (if (it) "On" else "Off")) }
+        voiceName?.let { add("Android voice: " + (it.ifBlank { "System default" })) }
+        aiVoice?.let { add("Natural AI voice: " + (if (it) "On" else "Off")) }
+        aiVoiceName?.let { add("AI voice: " + (it.toString())) }
+        aiVoiceStyle?.let { add("AI voice instructions: " + ("Custom")) }
+        aiFallback?.let { add("Android voice fallback: " + (if (it) "On" else "Off")) }
+    }
+
+    companion object {
+        fun parse(j: JSONObject): VibeOverrides =
+            VibeOverrides(
+                speechSpeed = (j.opt("speechSpeed") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f),
+                speechPitch = (j.opt("speechPitch") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f),
+                memoryCount = (j.opt("memoryCount") as? Number)?.toInt()?.coerceIn(0, 10),
+                maxAhead = (j.opt("maxAhead") as? Number)?.toInt()?.coerceIn(0, 5),
+                sceneThreshold = (j.opt("sceneThreshold") as? Number)?.toInt()?.coerceIn(5, 30),
+                maxSceneSilence = (j.opt("maxSceneSilence") as? Number)?.toInt()?.coerceIn(10, 120),
+                cameraQuality = (j.opt("cameraQuality") as? Number)?.toInt()?.coerceIn(10, 40),
+                cameraResolution = (j.opt("cameraResolution") as? String)?.takeIf { it in listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA") },
+                batterySaver = j.opt("batterySaver") as? Boolean,
+                voiceName = (j.opt("voiceName") as? String)?.take(250),
+                aiVoice = j.opt("aiVoice") as? Boolean,
+                aiVoiceName = (j.opt("aiVoiceName") as? String)?.takeIf { it in AiVoiceClient.voices },
+                aiVoiceStyle = (j.opt("aiVoiceStyle") as? String)?.take(1500),
+                aiFallback = j.opt("aiFallback") as? Boolean
+            )
+    }
+}
+
 internal data class VibeExperience(
     val id: String,
     val name: String,
@@ -30,7 +101,8 @@ internal data class VibeExperience(
     val interval: Int,
     val words: Int,
     val onlyChanged: Boolean,
-    val controls: List<VibeControl>
+    val controls: List<VibeControl>,
+    val overrides: VibeOverrides = VibeOverrides()
 ) {
     fun duplicate(): VibeExperience = copy(
         id = UUID.randomUUID().toString(),
@@ -56,6 +128,7 @@ internal data class VibeExperience(
         put("interval", interval)
         put("words", words)
         put("onlyChanged", onlyChanged)
+        put("overrides", overrides.json())
 
         put("controls", JSONArray().apply {
             controls.forEach {
@@ -104,7 +177,10 @@ internal data class VibeExperience(
                 j.getInt("interval").coerceIn(0, 60),
                 j.getInt("words").coerceIn(10, 100),
                 j.getBoolean("onlyChanged"),
-                controls
+                controls,
+                VibeOverrides.parse(
+                    j.optJSONObject("overrides") ?: JSONObject()
+                )
             )
         }
     }
@@ -162,6 +238,17 @@ internal fun combineExperiences(
         "Combined instructions are too large"
     }
 
+
+    val mergedOverrides = JSONObject()
+    modes.forEach { mode ->
+        val options = mode.overrides.json()
+        val keys = options.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            mergedOverrides.put(key, options.get(key))
+        }
+    }
+
     return VibeExperience(
         id = id,
         name = name.take(60),
@@ -176,7 +263,8 @@ internal fun combineExperiences(
         // Skip unchanged scenes only if every mode permits it.
         onlyChanged = modes.all { it.onlyChanged },
 
-        controls = controls
+        controls = controls,
+        overrides = VibeOverrides.parse(mergedOverrides)
     )
 }
 
@@ -349,7 +437,8 @@ internal class VibeCodeEngine {
     suspend fun generate(
         key: String,
         request: String,
-        previous: VibeExperience? = null
+        previous: VibeExperience? = null,
+        androidVoices: List<String> = emptyList()
     ): VibeExperience = withContext(Dispatchers.IO) {
         require(key.isNotBlank()) {
             "Enter your OpenAI API key first"
@@ -366,6 +455,38 @@ internal class VibeCodeEngine {
             context memory, capture delay, response length,
             scene-change filtering and custom prompt controls.
 
+            Optional overrides may change real session settings.
+            Use the "overrides" object for these settings.
+            Omit settings that should use global values.
+            Do not enable a paid AI voice unless specifically requested.
+
+            Supported override keys:
+            speechSpeed: number 0.5 to 2.0
+            speechPitch: number 0.5 to 2.0, Android only
+            memoryCount: integer 0 to 10
+            maxAhead: integer 0 to 5
+            sceneThreshold: integer 5 to 30
+            maxSceneSilence: integer 10 to 120 seconds
+            cameraQuality: integer 10 to 40; lower means better quality
+            cameraResolution: QVGA, VGA, SVGA, XGA, SXGA, UXGA
+            batterySaver: boolean, glasses only
+            voiceName: exact Android voice name, or empty for system default
+            aiVoice: boolean
+            aiVoiceName: exact supported AI voice name
+            aiVoiceStyle: string up to 1500 characters
+            aiFallback: boolean
+
+            Available Android voices:
+            ${androidVoices.joinToString(", ").take(6000)}
+
+            Available AI voices:
+            ${AiVoiceClient.voices.joinToString(", ")}
+
+            Example: "overrides": {"speechSpeed": 0.8, "memoryCount": 5}
+
+            During refinement, omit unchanged override keys.
+            Set an existing override to null to restore the global setting.
+
             Custom controls influence the vision prompt.
             Do not claim to implement arbitrary executable code,
             internet search, GPS, microphone or unavailable sensors.
@@ -377,6 +498,7 @@ internal class VibeCodeEngine {
               "interval": 5,
               "words": 25,
               "onlyChanged": true,
+              "overrides": {},
               "controls": [
                 {
                   "label": "Detail",
@@ -466,6 +588,17 @@ internal class VibeCodeEngine {
 
             previous?.let {
                 config.put("id", it.id)
+                val merged = it.overrides.json()
+                val changes = config.optJSONObject("overrides")
+                if (changes != null) {
+                    val keys = changes.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (changes.isNull(key)) merged.remove(key)
+                        else merged.put(key, changes.get(key))
+                    }
+                }
+                config.put("overrides", merged)
             }
 
             VibeExperience.parse(config)
@@ -481,7 +614,8 @@ internal fun VibeCodeScreen(
     onTest: (VibeExperience) -> Unit,
     onActivate: (VibeExperience?) -> Unit,
     onResetPrompt: () -> Unit,
-    onRecommendedPrompt: (VibeExperience) -> Unit
+    onRecommendedPrompt: (VibeExperience) -> Unit,
+    androidVoices: List<String> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     val engine = remember { VibeCodeEngine() }
@@ -547,7 +681,7 @@ internal fun VibeCodeScreen(
             scope.launch {
                 try {
                     draft = engine.generate(
-                        apiKey, request, draft
+                        apiKey, request, draft, androidVoices
                     )
                     draft?.let(onRecommendedPrompt)
                     message = "Review your experience."
@@ -655,6 +789,13 @@ internal fun VibeCodeScreen(
                         enabled = !busy && !running
                     )
                 }
+
+                ExperienceOverrideEditor(
+                    options = mode.overrides,
+                    androidVoices = androidVoices,
+                    enabled = !busy && !running,
+                    onChange = { draft = mode.copy(overrides = it) }
+                )
 
                 mode.controls.forEachIndexed { index, control ->
                     Text(control.label)
@@ -771,7 +912,8 @@ internal fun VibeCodeScreen(
                         )
 
                         Text(
-                            "${mode.controls.size} custom controls",
+                            "${mode.controls.size} custom controls · " +
+                            "${mode.overrides.summary().size} setting overrides",
                             style = MaterialTheme.typography.bodySmall
                         )
 
@@ -913,6 +1055,7 @@ internal fun VibeCodeScreen(
                     )
 
                     Text(
+                        "Conflicting optional overrides use the last selected experience. " +
                         "The merged experience uses the slowest " +
                         "capture delay and longest response allowance."
                     )
@@ -1038,4 +1181,248 @@ internal fun VibeCodeScreen(
         "Saved experiences and API key are retained.",
         style = MaterialTheme.typography.bodySmall
     )
+}
+
+
+@Composable
+private fun ExperienceOverrideEditor(
+    options: VibeOverrides,
+    androidVoices: List<String>,
+    enabled: Boolean,
+    onChange: (VibeOverrides) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(
+            "Setting overrides (${options.summary().size}) " +
+                if (expanded) "▴" else "▾"
+        )
+    }
+
+    options.summary().forEach {
+        Text(it, style = MaterialTheme.typography.bodySmall)
+    }
+
+    if (expanded) {
+        Text(
+            "Overrides apply only to this experience. " +
+                "Use global settings to inherit your normal preferences.",
+            style = MaterialTheme.typography.bodySmall
+        )
+
+        Text(
+            "AI speech may incur additional API charges. " +
+                "Pitch applies only to Android speech. " +
+                "Battery saver applies only to glasses.",
+            style = MaterialTheme.typography.bodySmall
+        )
+
+            VibeNumberOverride(
+                "Speech speed", options.speechSpeed?.toFloat(),
+                1.0f, 0.5f, 2.0f, 0.1f, enabled
+            ) { onChange(options.copy(speechSpeed = it)) }
+
+
+            VibeNumberOverride(
+                "Speech pitch", options.speechPitch?.toFloat(),
+                1.0f, 0.5f, 2.0f, 0.1f, enabled
+            ) { onChange(options.copy(speechPitch = it)) }
+
+
+            VibeNumberOverride(
+                "Context memory", options.memoryCount?.toFloat(),
+                3f, 0f, 10f, 1f, enabled
+            ) { onChange(options.copy(memoryCount = it?.toInt())) }
+
+
+            VibeNumberOverride(
+                "Responses loaded ahead", options.maxAhead?.toFloat(),
+                0f, 0f, 5f, 1f, enabled
+            ) { onChange(options.copy(maxAhead = it?.toInt())) }
+
+
+            VibeNumberOverride(
+                "Scene-change threshold", options.sceneThreshold?.toFloat(),
+                15f, 5f, 30f, 1f, enabled
+            ) { onChange(options.copy(sceneThreshold = it?.toInt())) }
+
+
+            VibeNumberOverride(
+                "Maximum silence (seconds)", options.maxSceneSilence?.toFloat(),
+                60f, 10f, 120f, 1f, enabled
+            ) { onChange(options.copy(maxSceneSilence = it?.toInt())) }
+
+
+            VibeNumberOverride(
+                "JPEG compression", options.cameraQuality?.toFloat(),
+                15f, 10f, 40f, 1f, enabled
+            ) { onChange(options.copy(cameraQuality = it?.toInt())) }
+
+
+            VibeChoiceOverride(
+                "Camera resolution", options.cameraResolution,
+                listOf("QVGA", "VGA", "SVGA", "XGA", "SXGA", "UXGA")
+                    .map { it to it }, enabled
+            ) { onChange(options.copy(cameraResolution = it)) }
+
+
+            VibeChoiceOverride(
+                "Battery saver", options.batterySaver,
+                listOf(true to "On", false to "Off"), enabled
+            ) { onChange(options.copy(batterySaver = it)) }
+
+
+            VibeChoiceOverride(
+                "Android voice", options.voiceName,
+                (listOf("" to "System default") +
+                    androidVoices.map { it to it }).distinct(),
+                enabled
+            ) { onChange(options.copy(voiceName = it)) }
+
+
+            VibeChoiceOverride(
+                "Natural AI voice", options.aiVoice,
+                listOf(true to "On", false to "Off"), enabled
+            ) { onChange(options.copy(aiVoice = it)) }
+
+
+            VibeChoiceOverride(
+                "AI voice", options.aiVoiceName,
+                AiVoiceClient.voices.map { it to it }, enabled
+            ) { onChange(options.copy(aiVoiceName = it)) }
+
+
+            Row {
+                Text("Override AI voice instructions", Modifier.weight(1f))
+                Switch(
+                    checked = options.aiVoiceStyle != null,
+                    enabled = enabled,
+                    onCheckedChange = {
+                        onChange(options.copy(
+                            aiVoiceStyle = if (it) "Speak naturally." else null
+                        ))
+                    }
+                )
+            }
+            options.aiVoiceStyle?.let { style ->
+                OutlinedTextField(
+                    value = style,
+                    onValueChange = {
+                        onChange(options.copy(aiVoiceStyle = it.take(1500)))
+                    },
+                    label = { Text("AI voice instructions") },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+
+            VibeChoiceOverride(
+                "Android voice fallback", options.aiFallback,
+                listOf(true to "On", false to "Off"), enabled
+            ) { onChange(options.copy(aiFallback = it)) }
+
+        OutlinedButton(
+            enabled = enabled,
+            onClick = { onChange(VibeOverrides()) }
+        ) {
+            Text("Clear all optional overrides")
+        }
+    }
+}
+
+@Composable
+private fun VibeNumberOverride(
+    label: String,
+    value: Float?,
+    initial: Float,
+    minimum: Float,
+    maximum: Float,
+    step: Float,
+    enabled: Boolean,
+    onChange: (Float?) -> Unit
+) {
+    Row {
+        Text(
+            "$label: " + (value?.let {
+                if (step < 1f)
+                    String.format(java.util.Locale.US, "%.1f", it)
+                else it.toInt().toString()
+            } ?: "Global"),
+            Modifier.weight(1f)
+        )
+
+        Switch(
+            checked = value != null,
+            enabled = enabled,
+            onCheckedChange = {
+                onChange(if (it) initial else null)
+            }
+        )
+    }
+
+    if (value != null) {
+        Slider(
+            value = value.coerceIn(minimum, maximum),
+            onValueChange = {
+                val rounded = Math.round(it / step) * step
+                onChange(rounded.coerceIn(minimum, maximum))
+            },
+            valueRange = minimum..maximum,
+            steps = (Math.round((maximum - minimum) / step) - 1)
+                .coerceAtLeast(0),
+            enabled = enabled
+        )
+    }
+}
+
+@Composable
+private fun <T : Any> VibeChoiceOverride(
+    label: String,
+    value: T?,
+    choices: List<Pair<T, String>>,
+    enabled: Boolean,
+    onChange: (T?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Text(label)
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            enabled = enabled,
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (value == null) "Use global setting"
+                else choices.firstOrNull { it.first == value }?.second
+                    ?: value.toString()
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("Use global setting") },
+                onClick = {
+                    expanded = false
+                    onChange(null)
+                }
+            )
+
+            choices.forEach { (option, title) ->
+                DropdownMenuItem(
+                    text = { Text(title) },
+                    onClick = {
+                        expanded = false
+                        onChange(option)
+                    }
+                )
+            }
+        }
+    }
 }
