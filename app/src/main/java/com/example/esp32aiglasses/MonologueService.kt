@@ -44,7 +44,8 @@ internal data class SessionConfig(
     val cameraResolution: String = MonologueDefaults.CAMERA_RESOLUTION, val cameraQuality: Int = MonologueDefaults.CAMERA_QUALITY, val captureOnce: Boolean = false, val batterySaver: Boolean = false, val deviceAddress: String = "",
     val sceneThreshold: Int = MonologueDefaults.SCENE_THRESHOLD,
     val maxSceneSilenceSeconds: Int = MonologueDefaults.MAX_SCENE_SILENCE_SECONDS,
-    val aiVoiceOptions: SessionVoiceOptions? = null
+    val aiVoiceOptions: SessionVoiceOptions? = null,
+    val capabilities: CapabilitySettings = CapabilitySettings()
 )
 
 internal data class ObservationEntry(
@@ -52,7 +53,10 @@ internal data class ObservationEntry(
     val captureOnce: Boolean,
     val capturedAt: Long = System.currentTimeMillis(),
     val id: String = UUID.randomUUID().toString(),
-    val source: String = "Glasses"
+    val source: String = "Glasses",
+    val sources: List<WebSource> = emptyList(),
+    val soundtrack: String = "",
+    val locationUsed: Boolean = false
 )
 
 class MonologueService : Service() {
@@ -68,6 +72,8 @@ class MonologueService : Service() {
         internal val lastResponse = mutableStateOf("")
         internal val observations = mutableStateOf<List<ObservationEntry>>(emptyList())
         internal val currentSpeech = mutableStateOf("")
+        internal val currentTrack = mutableStateOf("")
+        internal val lastSources = mutableStateOf<List<WebSource>>(emptyList())
         internal val captureUrl = mutableStateOf("")
 
         // Main-thread access only. Credentials are not written to disk.
@@ -80,6 +86,7 @@ class MonologueService : Service() {
             running.value = true
             status.value = "Starting..."
             lastResponse.value = ""
+            lastSources.value = emptyList()
             try {
                 ContextCompat.startForegroundService(context,
                     Intent(context, MonologueService::class.java).setAction(ACTION_START))
@@ -105,6 +112,7 @@ class MonologueService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private var speaker: QueueingTtsHelper? = null
+    private var soundtrack: SoundtrackPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val client = OpenAiClient()
 
@@ -117,21 +125,28 @@ class MonologueService : Service() {
             return START_NOT_STICKY
         }
         if (job != null) return START_NOT_STICKY
-        val config = pending
-        pending = null
-        if (config == null) {
+        var config = pending ?: run {
             stopSelf()
             return START_NOT_STICKY
         }
+        pending = null
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL,
                 "Monologue session", NotificationManager.IMPORTANCE_LOW))
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                val coreTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                val wantsLocation = config.capabilities.locationAwareness && hasLocationPermission(this)
+                try {
+                    startForeground(NOTIFICATION_ID, notification, coreTypes or
+                        (if (wantsLocation) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
+                } catch (e: SecurityException) {
+                    if (!wantsLocation) throw e
+                    // Optional location permission can disappear between starting and promoting the service.
+                    startForeground(NOTIFICATION_ID, notification, coreTypes)
+                    config = config.copy(capabilities = config.capabilities.copy(locationAwareness = false))
+                }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -142,7 +157,9 @@ class MonologueService : Service() {
             }
             val tts = QueueingTtsHelper(applicationContext)
             speaker = tts
-            tts.setOnCurrentSpeechChanged { currentSpeech.value = it }
+            val music = SoundtrackPlayer(applicationContext, config.capabilities)
+            soundtrack = music
+            tts.setOnCurrentSpeechChanged { currentSpeech.value = it; music.speech(it.isNotBlank()) }
             job = scope.launch { runSession(config, tts) }
         } catch (e: Exception) {
             status.value = "Service failed: ${e.message}"
@@ -161,7 +178,7 @@ class MonologueService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Monologue is running")
-            .setContentText("Camera analysis and speech active")
+            .setContentText("Camera session active")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -172,26 +189,26 @@ class MonologueService : Service() {
     private suspend fun runSession(c: SessionConfig, ttsSpeaker: QueueingTtsHelper) {
         val heartbeat = scope.launch {
             while (currentCoroutineContext().isActive) {
-                try { withContext(Dispatchers.IO) { verifyGlasses(c.captureUrl, c.deviceAddress) } }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Session capture reports connection errors. */ }
+                try { withContext(Dispatchers.IO) { verifyGlasses(c.captureUrl, c.deviceAddress) } } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Session capture reports connection errors. */ }
                 delay(30000)
             }
         }
         try {
-            if (!ttsSpeaker.awaitReady()) error("TTS failed to initialize")
-            ttsSpeaker.configure(c)
+            if (c.capabilities.speechEnabled && !ttsSpeaker.awaitReady()) error("TTS failed to initialize")
+            if (c.capabilities.speechEnabled) ttsSpeaker.configure(c)
             status.value = "Applying camera settings..."
             withContext(Dispatchers.IO) { applyCameraQuality(c.captureUrl, c.cameraResolution, c.cameraQuality, c.batterySaver, c.deviceAddress) }
-            runCommentaryLoop(c, ttsSpeaker, client,
+            runCommentaryLoop(c, ttsSpeaker, client, applicationContext, checkNotNull(soundtrack),
                 captureImage = {
                     val bytes = withContext(Dispatchers.IO) { fetchImage(c.captureUrl, c.deviceAddress) }
                     withContext(Dispatchers.Default) { transformCameraImage(bytes, c.imageRotation, c.imageMirror) }
                 },
                 onStatus = { status.value = it },
-                onObservation = { text ->
-                    lastResponse.value = text
-                    observations.value = (observations.value + ObservationEntry(text, c.captureOnce)).takeLast(50)
+                onObservation = { result ->
+                    if (result.text.isNotBlank()) { lastResponse.value = result.text; lastSources.value = result.sources }
+                    if (result.soundtrack.isNotBlank()) currentTrack.value = result.soundtrack
+                    observations.value = (observations.value + ObservationEntry(result.text, c.captureOnce,
+                        sources = result.sources, soundtrack = result.soundtrack, locationUsed = result.locationUsed)).takeLast(50)
                 }
             )
             stopSelf()
@@ -208,6 +225,8 @@ class MonologueService : Service() {
     override fun onDestroy() {
         scope.cancel()
         client.cancelAll()
+        soundtrack?.close(); soundtrack = null
+        currentTrack.value = ""
         speaker?.shutdown()
         speaker = null
         wakeLock?.let { if (it.isHeld) it.release() }

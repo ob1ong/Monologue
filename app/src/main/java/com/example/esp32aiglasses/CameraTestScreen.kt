@@ -141,7 +141,9 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
     var job by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf("Ready when you are") }
     var response by remember { mutableStateOf("") }
+    var resultSources by remember { mutableStateOf<List<WebSource>>(emptyList()) }
     var currentSpeech by remember { mutableStateOf("") }
+    val music = remember(config) { SoundtrackPlayer(context, config.capabilities) }
     val normalSession = request.autoRepeat != null
     val busy = job != null
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -153,12 +155,15 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         job?.cancel()
         client.cancelAll()
         speaker.stopSpeaking()
+        music.close()
+        if (normalSession) MonologueService.currentTrack.value = ""
         message = "Stopped"
     }
 
     DisposableEffect(owner) {
         speaker.setOnCurrentSpeechChanged {
             currentSpeech = it
+            music.speech(it.isNotBlank())
             if (normalSession) MonologueService.currentSpeech.value = it
         }
         val observer = LifecycleEventObserver { _, event ->
@@ -169,6 +174,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
             owner?.lifecycle?.removeObserver(observer)
             job?.cancel()
             client.cancelAll()
+            music.close()
             speaker.shutdown()
             if (normalSession) MonologueService.currentSpeech.value = ""
         }
@@ -232,13 +238,17 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
         val usePhone = phone
         val task = scope.launch(start = CoroutineStart.LAZY) {
             response = ""
+            resultSources = emptyList()
             if (normalSession) {
                 MonologueService.lastResponse.value = ""
+                MonologueService.lastSources.value = emptyList()
                 MonologueService.currentSpeech.value = ""
             }
             try {
-                check(speaker.awaitReady()) { "Speech engine is not available" }
-                speaker.configure(config)
+                if (config.capabilities.speechEnabled) {
+                    check(speaker.awaitReady()) { "Speech engine is not available" }
+                    speaker.configure(config)
+                }
                 if (!usePhone) {
                     message = "Applying glasses settings..."
                     withContext(Dispatchers.IO) {
@@ -248,7 +258,7 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                 }
                 runCommentaryLoop(
                     config.copy(captureOnce = !repeat),
-                    speaker, client,
+                    speaker, client, context, music,
                     captureImage = {
                         if (usePhone) {
                             val still = withTimeoutOrNull(6000L) {
@@ -265,12 +275,15 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                         }
                     },
                     onStatus = { message = it },
-                    onObservation = { text ->
-                        response = text
+                    onObservation = { result ->
+                        resultSources = result.sources
+                        response = listOf(result.text, result.soundtrack).filter { it.isNotBlank() }.joinToString("\n")
                         if (normalSession) {
-                            MonologueService.lastResponse.value = text
+                            if (result.text.isNotBlank()) { MonologueService.lastResponse.value = result.text; MonologueService.lastSources.value = result.sources }
+                            if (result.soundtrack.isNotBlank()) MonologueService.currentTrack.value = result.soundtrack
                             MonologueService.observations.value = (MonologueService.observations.value +
-                                ObservationEntry(text, !repeat, source = if (usePhone) "Phone" else "Glasses")).takeLast(50)
+                                ObservationEntry(result.text, !repeat, source = if (usePhone) "Phone" else "Glasses",
+                                    sources = result.sources, soundtrack = result.soundtrack, locationUsed = result.locationUsed)).takeLast(50)
                         }
                     }
                 )
@@ -280,6 +293,8 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                 if (currentCoroutineContext().isActive) message = "Test failed: ${e.message}"
             } finally {
                 speaker.stopSpeaking()
+                music.close()
+                if (normalSession) MonologueService.currentTrack.value = ""
                 job = null
             }
         }
@@ -362,6 +377,11 @@ internal fun CameraTestDialog(request: CameraTestRequest, onDismiss: () -> Unit)
                     Column(Modifier.padding(16.dp)) {
                         Text("Last response", style = MaterialTheme.typography.titleSmall)
                         Text(response)
+                        resultSources.forEach { source ->
+                            TextButton(onClick = { runCatching {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(source.url)))
+                            } }) { Text("Source: ${source.title}") }
+                        }
                     }
                 }
                 if (response.isNotBlank() && !busy) {

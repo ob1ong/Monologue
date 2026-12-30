@@ -35,6 +35,7 @@ internal fun ObservationHistory(
     onDelete: (ObservationEntry) -> Unit,
     onClear: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var confirmClear by remember { mutableStateOf(false) }
     Text("Latest 50 observations • stored during this app process",
         style = MaterialTheme.typography.bodySmall)
@@ -48,9 +49,16 @@ internal fun ObservationHistory(
                 Text(dateFormat.format(Date(entry.capturedAt)) + " • " +
                     (if (entry.captureOnce) "Capture Once" else "Monologue") + " • " + entry.source,
                     style = MaterialTheme.typography.bodySmall)
-                Text(entry.text)
+                if (entry.text.isNotBlank()) Text(entry.text)
+                if (entry.soundtrack.isNotBlank()) Text("Soundtrack: ${entry.soundtrack}", style = MaterialTheme.typography.bodyMedium)
+                if (entry.locationUsed) Text("Location context used", style = MaterialTheme.typography.bodySmall)
+                entry.sources.forEach { source ->
+                    TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) } }) {
+                        Text("Source: ${source.title}")
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { onReplay(entry) }, enabled = !running) { Text("Replay") }
+                    TextButton(onClick = { onReplay(entry) }, enabled = !running && entry.text.isNotBlank()) { Text("Replay") }
                     TextButton(onClick = { onCopy(entry) }) { Text("Copy") }
                     TextButton(onClick = { onDelete(entry) }) { Text("Delete") }
                 }
@@ -78,6 +86,8 @@ internal val monologueHelpSections = listOf(
         "Start, stop and capture once" to "Start Monologue repeatedly captures and analyses images, then speaks the responses. Stop Monologue ends the session. Capture Once analyses a single image and stops after the response. Glasses sessions can continue while the screen is off via a foreground notification. Phone sessions stop when the app is backgrounded.",
         "Custom prompts and Vibe Code" to "Use the custom prompt on Home for extra instructions. In Vibe Code, describe an experience, generate or refine it, save it and activate it. Active experiences override capture interval, response length and scene-change setting; Settings displays their effective values. Switch modes directly from Home or stack experiences in Vibe Code. Duplicate creates a new editable copy. Test an experience before saving or activating it.",
         "Phone camera test" to "Enable Use phone camera (test mode) in Settings. Start Monologue, Capture Once and experience tests then use the rear phone camera instead of glasses. Allow camera permission and keep the test screen open. Stop or close to end the test. Switch the setting off to return to glasses. Phone sessions use the same response buffer, memory, scene filtering, voice and retry behaviour as glasses. The requested resolution and JPEG compression apply to actual phone still captures. Phone image rotation and mirror have independent defaults. Normal phone responses appear in History; Vibe Code draft tests remain private to the test dialog. No images are stored.",
+        "Soundtrack" to "Select an output mode on Home. Monologue Music contains included instrumental tracks. You can also authorise local music files or request song recommendations. Combined mode defaults to instrumental music, and the player lowers volume during speech. Capture Once selects a track without leaving music playing.",
+        "Context and awareness" to "Location and web search are off by default. Enable them explicitly in Settings. Location data may be sent to OpenAI during a session and web search may incur additional API charges. Vibe Codes cannot grant permission or enable these capabilities without your opt-in.",
         "History and replay" to "History shows the latest 50 observations in reverse chronological order while the app process is alive. Copy, replay using Android speech, or delete an observation. Clearing this display does not erase the active session's AI context.",
         "Visual-change sensitivity" to "Only respond to visual changes is on by default. Change the threshold in Settings: lower values are more sensitive; higher values ignore smaller differences. Threshold 12 and a 25-second refresh are starting defaults. The refresh requests an analysis even in a static scene, when the capture queue allows. Capture Once always analyses its image. Vibe Code can override whether filtering is enabled, while the global sensitivity and refresh apply to every mode.",
         "Voice and capture settings" to "Settings controls Android or natural AI speech, voice speed, pitch, capture interval, response length and context memory. Stop Monologue before changing session settings; changes apply when the next session starts.",
@@ -116,5 +126,5 @@ internal fun MonologueHelp(onOpenSupport: () -> Unit) {
     TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ai-monologue.netlify.app/"))) }
     }) { Text("Monologue Website") }
-    Text("Monologue 2.4.1", style = MaterialTheme.typography.bodySmall)
+    Text("Monologue 2.5.0", style = MaterialTheme.typography.bodySmall)
 }

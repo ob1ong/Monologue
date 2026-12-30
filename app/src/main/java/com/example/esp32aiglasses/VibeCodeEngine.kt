@@ -37,7 +37,20 @@ internal data class VibeOverrides(
     val aiVoice: Boolean? = null,
     val aiVoiceName: String? = null,
     val aiVoiceStyle: String? = null,
-    val aiFallback: Boolean? = null
+    val aiFallback: Boolean? = null,
+    val outputMode: String? = null,
+    val locationAwareness: Boolean? = null,
+    val locationPrecision: String? = null,
+    val webSearch: Boolean? = null,
+    val musicSource: String? = null,
+    val soundtrackStyle: String? = null,
+    val preferredGenres: String? = null,
+    val vocalHandling: String? = null,
+    val musicVolume: Int? = null,
+    val duckingVolume: Int? = null,
+    val minimumSongIntervalSeconds: Int? = null,
+    val finishCurrentTrack: Boolean? = null,
+    val avoidSongRepeats: Boolean? = null
 ) {
     fun json(): JSONObject = JSONObject().apply {
         speechSpeed?.let { put("speechSpeed", it) }
@@ -54,6 +67,19 @@ internal data class VibeOverrides(
         aiVoiceName?.let { put("aiVoiceName", it) }
         aiVoiceStyle?.let { put("aiVoiceStyle", it) }
         aiFallback?.let { put("aiFallback", it) }
+        outputMode?.let { put("outputMode", it) }
+        locationAwareness?.let { put("locationAwareness", it) }
+        locationPrecision?.let { put("locationPrecision", it) }
+        webSearch?.let { put("webSearch", it) }
+        musicSource?.let { put("musicSource", it) }
+        soundtrackStyle?.let { put("soundtrackStyle", it) }
+        preferredGenres?.let { put("preferredGenres", it) }
+        vocalHandling?.let { put("vocalHandling", it) }
+        musicVolume?.let { put("musicVolume", it) }
+        duckingVolume?.let { put("duckingVolume", it) }
+        minimumSongIntervalSeconds?.let { put("minimumSongIntervalSeconds", it) }
+        finishCurrentTrack?.let { put("finishCurrentTrack", it) }
+        avoidSongRepeats?.let { put("avoidSongRepeats", it) }
     }
 
     fun summary(): List<String> = buildList {
@@ -71,6 +97,19 @@ internal data class VibeOverrides(
         aiVoiceName?.let { add("AI voice: " + (it.toString())) }
         aiVoiceStyle?.let { add("AI voice instructions: " + ("Custom")) }
         aiFallback?.let { add("Android voice fallback: " + (if (it) "On" else "Off")) }
+        outputMode?.let { add("Output mode: " + it) }
+        locationAwareness?.let { add("Location awareness: " + it) }
+        locationPrecision?.let { add("Location precision: " + it) }
+        webSearch?.let { add("Live web search: " + it) }
+        musicSource?.let { add("Music source: " + it) }
+        soundtrackStyle?.let { add("Soundtrack style: " + it) }
+        preferredGenres?.let { add("Preferred genres: " + it) }
+        vocalHandling?.let { add("Vocal handling: " + it) }
+        musicVolume?.let { add("Music volume (%): " + it) }
+        duckingVolume?.let { add("Music volume during speech (%): " + it) }
+        minimumSongIntervalSeconds?.let { add("Minimum song interval (seconds): " + it) }
+        finishCurrentTrack?.let { add("Finish current track: " + it) }
+        avoidSongRepeats?.let { add("Avoid repeats: " + it) }
     }
 
     companion object {
@@ -89,7 +128,20 @@ internal data class VibeOverrides(
                 aiVoice = j.opt("aiVoice") as? Boolean,
                 aiVoiceName = (j.opt("aiVoiceName") as? String)?.takeIf { it in AiVoiceClient.voices },
                 aiVoiceStyle = (j.opt("aiVoiceStyle") as? String)?.take(1500),
-                aiFallback = j.opt("aiFallback") as? Boolean
+                aiFallback = j.opt("aiFallback") as? Boolean,
+                outputMode = (j.opt("outputMode") as? String)?.takeIf { value -> outputModes.any { it.first == value } },
+                locationAwareness = j.opt("locationAwareness") as? Boolean,
+                locationPrecision = (j.opt("locationPrecision") as? String)?.takeIf { value -> locationPrecisions.any { it.first == value } },
+                webSearch = j.opt("webSearch") as? Boolean,
+                musicSource = (j.opt("musicSource") as? String)?.takeIf { value -> musicSources.any { it.first == value } },
+                soundtrackStyle = (j.opt("soundtrackStyle") as? String)?.takeIf { value -> soundtrackStyles.any { it.first == value } },
+                preferredGenres = (j.opt("preferredGenres") as? String)?.take(250),
+                vocalHandling = (j.opt("vocalHandling") as? String)?.takeIf { value -> vocalModes.any { it.first == value } },
+                musicVolume = (j.opt("musicVolume") as? Number)?.toInt()?.coerceIn(0,100),
+                duckingVolume = (j.opt("duckingVolume") as? Number)?.toInt()?.coerceIn(0,100),
+                minimumSongIntervalSeconds = (j.opt("minimumSongIntervalSeconds") as? Number)?.toInt()?.coerceIn(30,1800),
+                finishCurrentTrack = j.opt("finishCurrentTrack") as? Boolean,
+                avoidSongRepeats = j.opt("avoidSongRepeats") as? Boolean
             )
     }
 }
@@ -253,7 +305,20 @@ internal fun combineExperiences(
         aiVoice = modes.mapNotNull { it.overrides.aiVoice }.lastOrNull(),
         aiVoiceName = modes.mapNotNull { it.overrides.aiVoiceName }.lastOrNull(),
         aiVoiceStyle = modes.mapNotNull { it.overrides.aiVoiceStyle }.lastOrNull(),
-        aiFallback = modes.mapNotNull { it.overrides.aiFallback }.lastOrNull()
+        aiFallback = modes.mapNotNull { it.overrides.aiFallback }.lastOrNull(),
+        outputMode = modes.mapNotNull { it.overrides.outputMode }.lastOrNull(),
+        locationAwareness = modes.mapNotNull { it.overrides.locationAwareness }.lastOrNull(),
+        locationPrecision = modes.mapNotNull { it.overrides.locationPrecision }.lastOrNull(),
+        webSearch = modes.mapNotNull { it.overrides.webSearch }.lastOrNull(),
+        musicSource = modes.mapNotNull { it.overrides.musicSource }.lastOrNull(),
+        soundtrackStyle = modes.mapNotNull { it.overrides.soundtrackStyle }.lastOrNull(),
+        preferredGenres = modes.mapNotNull { it.overrides.preferredGenres }.lastOrNull(),
+        vocalHandling = modes.mapNotNull { it.overrides.vocalHandling }.lastOrNull(),
+        musicVolume = modes.mapNotNull { it.overrides.musicVolume }.lastOrNull(),
+        duckingVolume = modes.mapNotNull { it.overrides.duckingVolume }.lastOrNull(),
+        minimumSongIntervalSeconds = modes.mapNotNull { it.overrides.minimumSongIntervalSeconds }.lastOrNull(),
+        finishCurrentTrack = modes.mapNotNull { it.overrides.finishCurrentTrack }.lastOrNull(),
+        avoidSongRepeats = modes.mapNotNull { it.overrides.avoidSongRepeats }.lastOrNull()
     )
 
     return VibeExperience(
@@ -488,6 +553,20 @@ internal class VibeCodeEngine {
             aiVoiceName: exact supported AI voice name
             aiVoiceStyle: string up to 1500 characters
             aiFallback: boolean
+            outputMode: monologue, soundtrack, monologueAndSoundtrack
+            locationAwareness: boolean
+            locationPrecision: approximate, precise
+            webSearch: boolean
+            musicSource: catalogue, local, recommendations
+            soundtrackStyle: cinematic, cultural, personal, discovery
+            preferredGenres: string up to 250 characters
+            vocalHandling: instrumentalOnly, pauseDuringSpeech, allowVocals
+            musicVolume: integer 0 to 100
+            duckingVolume: integer 0 to 100
+            minimumSongIntervalSeconds: integer 30 to 1800
+            finishCurrentTrack: boolean
+            avoidSongRepeats: boolean
+            Location and web search overrides require explicit global user opt-in. Never claim access if not enabled.
 
             Available Android voices:
             ${androidVoices.joinToString(", ").take(6000)}
@@ -502,7 +581,7 @@ internal class VibeCodeEngine {
 
             Custom controls influence the vision prompt.
             Do not claim to implement arbitrary executable code,
-            internet search, GPS, microphone or unavailable sensors.
+            microphone or unavailable sensors. Web search and GPS are optional capabilities and require the user to enable them.
 
             Required JSON:
             {
@@ -1203,7 +1282,7 @@ internal fun VibeCodeScreen(
 
 
 @Composable
-private fun ExperienceOverrideEditor(
+internal fun ExperienceOverrideEditor(
     options: VibeOverrides,
     androidVoices: List<String>,
     globalAiVoice: Boolean,
@@ -1358,9 +1437,48 @@ private fun ExperienceOverrideEditor(
         )
     }
 
+    if (options.outputMode != null) VibeChoiceOverride("Output mode", options.outputMode, outputModes, enabled) {
+        onChange(options.copy(outputMode = it))
+    }
+    if (options.locationAwareness != null) VibeChoiceOverride("Location awareness", options.locationAwareness, listOf(true to "On", false to "Off"), enabled) {
+        onChange(options.copy(locationAwareness = it))
+    }
+    if (options.locationPrecision != null) VibeChoiceOverride("Location precision", options.locationPrecision, locationPrecisions, enabled) {
+        onChange(options.copy(locationPrecision = it))
+    }
+    if (options.webSearch != null) VibeChoiceOverride("Live web search", options.webSearch, listOf(true to "On", false to "Off"), enabled) {
+        onChange(options.copy(webSearch = it))
+    }
+    if (options.musicSource != null) VibeChoiceOverride("Music source", options.musicSource, musicSources, enabled) {
+        onChange(options.copy(musicSource = it))
+    }
+    if (options.soundtrackStyle != null) VibeChoiceOverride("Soundtrack style", options.soundtrackStyle, soundtrackStyles, enabled) {
+        onChange(options.copy(soundtrackStyle = it))
+    }
+    options.preferredGenres?.let { value ->
+        Row { Text("Preferred genres", Modifier.weight(1f)); TextButton(enabled = enabled, onClick = { onChange(options.copy(preferredGenres = null)) }) { Text("Use global") } }
+        OutlinedTextField(value = value, onValueChange = { onChange(options.copy(preferredGenres = it.take(250))) },
+            enabled = enabled, modifier = Modifier.fillMaxWidth())
+    }
+    if (options.vocalHandling != null) VibeChoiceOverride("Vocal handling", options.vocalHandling, vocalModes, enabled) {
+        onChange(options.copy(vocalHandling = it))
+    }
+    if (options.musicVolume != null) VibeNumberOverride("Music volume (%)", options.musicVolume?.toFloat(),
+        70f, 0f, 100f, 5f, enabled) { onChange(options.copy(musicVolume = it?.toInt())) }
+    if (options.duckingVolume != null) VibeNumberOverride("Music volume during speech (%)", options.duckingVolume?.toFloat(),
+        20f, 0f, 100f, 5f, enabled) { onChange(options.copy(duckingVolume = it?.toInt())) }
+    if (options.minimumSongIntervalSeconds != null) VibeNumberOverride("Minimum song interval (seconds)", options.minimumSongIntervalSeconds?.toFloat(),
+        180f, 30f, 1800f, 30f, enabled) { onChange(options.copy(minimumSongIntervalSeconds = it?.toInt())) }
+    if (options.finishCurrentTrack != null) VibeChoiceOverride("Finish current track", options.finishCurrentTrack, listOf(true to "On", false to "Off"), enabled) {
+        onChange(options.copy(finishCurrentTrack = it))
+    }
+    if (options.avoidSongRepeats != null) VibeChoiceOverride("Avoid repeats", options.avoidSongRepeats, listOf(true to "On", false to "Off"), enabled) {
+        onChange(options.copy(avoidSongRepeats = it))
+    }
+
     Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
-            enabled = enabled && options.summary().size < 14,
+            enabled = enabled && options.summary().size < 27,
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1371,6 +1489,46 @@ private fun ExperienceOverrideEditor(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
+
+            if (options.outputMode == null) DropdownMenuItem(text = { Text("Output mode") }, onClick = {
+                expanded = false; onChange(options.copy(outputMode = "monologue"))
+            })
+            if (options.locationAwareness == null) DropdownMenuItem(text = { Text("Location awareness") }, onClick = {
+                expanded = false; onChange(options.copy(locationAwareness = true))
+            })
+            if (options.locationPrecision == null) DropdownMenuItem(text = { Text("Location precision") }, onClick = {
+                expanded = false; onChange(options.copy(locationPrecision = "approximate"))
+            })
+            if (options.webSearch == null) DropdownMenuItem(text = { Text("Live web search") }, onClick = {
+                expanded = false; onChange(options.copy(webSearch = true))
+            })
+            if (options.musicSource == null) DropdownMenuItem(text = { Text("Music source") }, onClick = {
+                expanded = false; onChange(options.copy(musicSource = "catalogue"))
+            })
+            if (options.soundtrackStyle == null) DropdownMenuItem(text = { Text("Soundtrack style") }, onClick = {
+                expanded = false; onChange(options.copy(soundtrackStyle = "cinematic"))
+            })
+            if (options.preferredGenres == null) DropdownMenuItem(text = { Text("Preferred genres") }, onClick = {
+                expanded = false; onChange(options.copy(preferredGenres = ""))
+            })
+            if (options.vocalHandling == null) DropdownMenuItem(text = { Text("Vocal handling") }, onClick = {
+                expanded = false; onChange(options.copy(vocalHandling = "instrumentalOnly"))
+            })
+            if (options.musicVolume == null) DropdownMenuItem(text = { Text("Music volume (%)") }, onClick = {
+                expanded = false; onChange(options.copy(musicVolume = 70))
+            })
+            if (options.duckingVolume == null) DropdownMenuItem(text = { Text("Music volume during speech (%)") }, onClick = {
+                expanded = false; onChange(options.copy(duckingVolume = 20))
+            })
+            if (options.minimumSongIntervalSeconds == null) DropdownMenuItem(text = { Text("Minimum song interval (seconds)") }, onClick = {
+                expanded = false; onChange(options.copy(minimumSongIntervalSeconds = 180))
+            })
+            if (options.finishCurrentTrack == null) DropdownMenuItem(text = { Text("Finish current track") }, onClick = {
+                expanded = false; onChange(options.copy(finishCurrentTrack = true))
+            })
+            if (options.avoidSongRepeats == null) DropdownMenuItem(text = { Text("Avoid repeats") }, onClick = {
+                expanded = false; onChange(options.copy(avoidSongRepeats = true))
+            })
 
             if (options.speechSpeed == null) {
                 DropdownMenuItem(

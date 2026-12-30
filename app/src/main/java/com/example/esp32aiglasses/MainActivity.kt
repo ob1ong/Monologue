@@ -396,6 +396,34 @@ fun AppScreen(
     var autoReconnect by remember { mutableStateOf(true) }
     var idleMenu by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("monologue_settings", Context.MODE_PRIVATE) }
+    var capabilities by remember { mutableStateOf(CapabilitySettings.load(prefs)) }
+    val effectiveCapabilities = capabilities.withOverrides(activeVibe?.overrides)
+    var vibeImportText by remember { mutableStateOf("") }
+    var vibeImportOpen by remember { mutableStateOf(false) }
+    var vibeImportRevision by remember { mutableStateOf(0) }
+    var vibeTransferMessage by remember { mutableStateOf("") }
+
+    // Home, Settings and the active experience share one effective configuration.
+    // Updating a field in normal Settings also updates existing overrides of that field.
+    fun updateCapabilities(next: CapabilitySettings) {
+        val prior = effectiveCapabilities.json()
+        val updated = next.json()
+        val globals = capabilities.json()
+        val changedKeys = updated.keys().asSequence().filter { prior.opt(it) != updated.opt(it) }.toList()
+        changedKeys.forEach { globals.put(it, updated.get(it)) }
+        capabilities = CapabilitySettings.fromJson(globals)
+        capabilities.save(prefs)
+        vibeStore.activeModes().forEach { mode ->
+            val overrides = mode.overrides.json()
+            val keys = changedKeys.filter { overrides.has(it) }
+            if (keys.isNotEmpty()) {
+                keys.forEach { overrides.put(it, updated.get(it)) }
+                vibeStore.save(mode.copy(overrides = VibeOverrides.parse(overrides)))
+            }
+        }
+        activeVibe = vibeStore.active()
+    }
+
     var phoneCameraMode by remember { mutableStateOf(prefs.getBoolean("phone_camera_test_mode", false)) }
     var prompt by remember { mutableStateOf(prefs.getString("prompt", "").orEmpty()) }
     var promptExperienceId by remember {
@@ -584,7 +612,8 @@ fun AppScreen(
                 name = mode?.overrides?.aiVoiceName ?: aiVoiceName,
                 style = mode?.overrides?.aiVoiceStyle ?: aiVoiceStyle,
                 fallback = mode?.overrides?.aiFallback ?: aiFallback
-            )
+            ),
+            capabilities = capabilities.withOverrides(mode?.overrides)
         )
 
     fun openTest(mode: VibeExperience?, singleOnly: Boolean, autoRepeat: Boolean? = null) {
@@ -724,7 +753,66 @@ fun AppScreen(
                 onClear = { MonologueService.observations.value = emptyList() }
             )
         } else if (showVibe) {
-            VibeCodeScreen(
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !running, modifier = Modifier.weight(1f), onClick = {
+                    val current = sessionConfig(activeVibe, false)
+                    val overrides = effectiveCapabilities.json().apply {
+                        put("speechSpeed", current.speechSpeed); put("speechPitch", current.speechPitch)
+                        put("memoryCount", current.memoryCount); put("maxAhead", current.maxAhead)
+                        put("sceneThreshold", current.sceneThreshold); put("maxSceneSilence", current.maxSceneSilenceSeconds)
+                        put("cameraQuality", current.cameraQuality); put("cameraResolution", current.cameraResolution)
+                        put("batterySaver", current.batterySaver); put("voiceName", current.voiceName)
+                        current.aiVoiceOptions?.let {
+                            put("aiVoice", it.enabled); put("aiVoiceName", it.name)
+                            put("aiVoiceStyle", it.style); put("aiFallback", it.fallback)
+                        }
+                    }
+                    val copy = VibeExperience(java.util.UUID.randomUUID().toString(),
+                        activeVibe?.name ?: "My Monologue settings",
+                        prompt.ifBlank { activeVibe?.prompt ?: "Provide natural commentary about my surroundings." },
+                        current.captureInterval, current.responseWords, current.onlyChanged,
+                        activeVibe?.controls ?: emptyList(), VibeOverrides.parse(overrides))
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val safeJson = copy.json().toString(2).let { raw ->
+                        raw.replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "[redacted]").let { text ->
+                            if (apiKey.isNotBlank()) text.replace(apiKey, "[redacted]") else text
+                        }
+                    }
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Monologue Vibe Code", safeJson))
+                    vibeTransferMessage = "Current configuration copied. Credentials and local music files excluded."
+                }) { Text("Copy Vibe Code") }
+                OutlinedButton(enabled = !running, modifier = Modifier.weight(1f), onClick = { vibeImportOpen = !vibeImportOpen }) { Text("Import code") }
+            }
+            if (vibeImportOpen) {
+                OutlinedTextField(value = vibeImportText, onValueChange = { vibeImportText = it.take(100000) },
+                    label = { Text("Paste Vibe Code JSON") }, modifier = Modifier.fillMaxWidth())
+                Button(enabled = !running && vibeImportText.isNotBlank(), onClick = {
+                    vibeTransferMessage = runCatching {
+                        val j = org.json.JSONObject(vibeImportText)
+                        if (!j.has("name")) j.put("name", "Imported experience")
+                        if (!j.has("prompt")) j.put("prompt", prompt.ifBlank { "Provide natural commentary about my surroundings." })
+                        if (!j.has("interval")) j.put("interval", sessionConfig(activeVibe, false).captureInterval)
+                        if (!j.has("words")) j.put("words", sessionConfig(activeVibe, false).responseWords)
+                        if (!j.has("onlyChanged")) j.put("onlyChanged", sessionConfig(activeVibe, false).onlyChanged)
+                        val incoming = j.optJSONObject("overrides") ?: org.json.JSONObject()
+                        val merged = activeVibe?.overrides?.json() ?: org.json.JSONObject()
+                        incoming.keys().asSequence().forEach { key ->
+                            if (incoming.isNull(key)) merged.remove(key) else merged.put(key, incoming.get(key))
+                        }
+                        j.put("overrides", merged)
+                        val mode = VibeExperience.parse(j).copy(id = java.util.UUID.randomUUID().toString())
+                        val unknown = incoming.keys().asSequence().count { !incoming.isNull(it) && !mode.overrides.json().has(it) }
+                        vibeStore.save(mode)
+                        vibeStore.activate(mode.id)
+                        activeVibe = vibeStore.active()
+                        applyExperiencePrompt(mode)
+                        vibeImportText = ""; vibeImportOpen = false; vibeImportRevision++
+                        "Imported and activated; location and search require explicit opt-in in Settings." + if (unknown > 0) " Ignored $unknown unsupported or invalid overrides." else ""
+                    }.getOrElse { "Import could not be completed: ${it.message}" }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Import and activate") }
+            }
+            if (vibeTransferMessage.isNotBlank()) Text(vibeTransferMessage, style = MaterialTheme.typography.bodySmall)
+            androidx.compose.runtime.key(vibeImportRevision) { VibeCodeScreen(
                 apiKey, vibeStore, running,
                 androidVoices = voices,
                 globalAiVoice = aiVoice,
@@ -742,7 +830,7 @@ fun AppScreen(
                         applyExperiencePrompt(mode)
                     }
                 }
-            )
+            ) }
         } else if (showDevice) {
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -953,65 +1041,16 @@ fun AppScreen(
 
 
         } else if (showSettings) {
-            AppearanceSetting(
+            SettingsCategory("Appearance") {
+                AppearanceSetting(
                 appearance = appearance,
                 onChange = onAppearanceChange
             )
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
-
-            Text("Camera source", style = MaterialTheme.typography.titleLarge)
-            ToggleSetting("Use phone camera (test mode)", phoneCameraMode, !running) {
-                phoneCameraMode = it
-                prefs.edit().putBoolean("phone_camera_test_mode", it).apply()
             }
-            Text(if (phoneCameraMode)
-                "Start Monologue, Capture Once and Vibe Code tests now use the phone's rear camera. Keep the test screen open."
-                else "Monologue uses your connected AI glasses. Switch on to test without glasses.",
-                style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
-            Text("OpenAI", style = MaterialTheme.typography.titleLarge)
-
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = {
-                    apiKey = it
-                    keyStatus = ""
-                },
-                enabled = !running,
-                label = { Text("OpenAI API key") },
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            Button(
-                enabled = !running,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    keyStatus = runCatching {
-                        keyStore.save(apiKey)
-                        if (apiKey.isBlank()) "API key removed"
-                        else "API key saved securely"
-                    }.getOrElse { "Could not save API key" }
-                }
-            ) { Text("Save API key") }
-
-            if (keyStatus.isNotBlank()) Text(keyStatus)
-
-            Text("Shared by Monologue, Capture Once and Vibe Code.")
-
-            TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://platform.openai.com/api-keys")
-                    ))
-                }
-            }) { Text("Get an OpenAI API key") }
-
-            Text("Capture and speech", style = MaterialTheme.typography.titleMedium)
+            SettingsCategory("Capture and speech") {
 
             activeVibe?.let { mode ->
                 val overrides = mode.overrides.summary()
@@ -1026,7 +1065,7 @@ fun AppScreen(
                                 Text(it, style = MaterialTheme.typography.bodySmall)
                             }
                             Text(
-                                "Edit these in Vibe Code. Settings below remain your global defaults.",
+                                "Edit active overrides in the Active experience category. Global defaults are below.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -1046,10 +1085,7 @@ fun AppScreen(
                 maxAhead = it; prefs.edit().putInt("ahead", it).apply()
             }
             Text("0 waits for speech to finish; higher values buffer upcoming responses.", style = MaterialTheme.typography.bodySmall)
-            IntegerSetting("Context memory (previous responses)", memoryCount, 0, 10, 1, !running) {
-                memoryCount = it; prefs.edit().putInt("memory", it).apply()
-            }
-            Text("Voice engine", style = MaterialTheme.typography.titleMedium)
+Text("Voice engine", style = MaterialTheme.typography.titleMedium)
 
             ToggleSetting("Natural AI voice", aiVoice, !running) {
                 voicePreview.stopSpeaking()
@@ -1145,7 +1181,49 @@ fun AppScreen(
                     })
                 }
             }
-            Text(if (phoneCameraMode) "Phone image orientation" else "Glasses image orientation", style = MaterialTheme.typography.titleMedium)
+            activeVibe?.let {
+                VibeOverride("Only visual changes", if (it.onlyChanged) "On" else "Off",
+                    if (onlyChanged) "On" else "Off", it.name)
+            }
+            ToggleSetting("Only respond to visual changes", onlyChanged, !running) {
+                onlyChanged = it; prefs.edit().putBoolean("only_changed", it).apply()
+            }
+            IntegerSetting("Visual-change threshold (lower = more sensitive)", sceneThreshold, 5, 30, 1, !running) {
+                sceneThreshold = it; prefs.edit().putInt("scene_threshold", it).apply()
+            }
+            Text("12 is a balanced starting point. Lower values detect smaller changes but may react to camera noise.", style = MaterialTheme.typography.bodySmall)
+            IntegerSetting("Maximum time between analyses (seconds)", maxSceneSilence, 10, 120, 5, !running) {
+                maxSceneSilence = it; prefs.edit().putInt("max_scene_silence", it).apply()
+            }
+            Text("When visual-change detection is on, force another analysis after this time even if the scene is unchanged, as soon as the response queue allows.", style = MaterialTheme.typography.bodySmall)
+            Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = prompt, onValueChange = { prompt = it; prefs.edit().putString("prompt", it).apply() },
+                    enabled = !running, label = { Text("Custom prompt") }, modifier = Modifier.fillMaxWidth())
+
+            }
+            SettingsCategory("Memory") {
+                IntegerSetting("Context memory (previous responses)", memoryCount, 0, 10, 1, !running) {
+                memoryCount = it; prefs.edit().putInt("memory", it).apply()
+            }
+            }
+            SettingsCategory("Context & Awareness") {
+                ContextSettings(effectiveCapabilities, !running, ::updateCapabilities)
+            }
+            SettingsCategory("Soundtrack") {
+                SoundtrackSettings(effectiveCapabilities, !running, ::updateCapabilities)
+            }
+            SettingsCategory("Camera") {
+
+            ToggleSetting("Use phone camera (test mode)", phoneCameraMode, !running) {
+                phoneCameraMode = it
+                prefs.edit().putBoolean("phone_camera_test_mode", it).apply()
+            }
+            Text(if (phoneCameraMode)
+                "Start Monologue, Capture Once and Vibe Code tests now use the phone's rear camera. Keep the test screen open."
+                else "Monologue uses your connected AI glasses. Switch on to test without glasses.",
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+Text(if (phoneCameraMode) "Phone image orientation" else "Glasses image orientation", style = MaterialTheme.typography.titleMedium)
             Button(onClick = { rotationMenuOpen = true }, enabled = !running, modifier = Modifier.fillMaxWidth(), colors = whiteButtonColors()) {
                 Text("Image rotation: ${if (phoneCameraMode) phoneRotation else imageRotation} degrees")
             }
@@ -1201,23 +1279,9 @@ fun AppScreen(
             Text("10 = higher image quality, larger files; 40 = lower image quality, smaller files and potentially longer battery life.", style = MaterialTheme.typography.bodySmall)
             Text(if (phoneCameraMode) "Phone camera uses the requested resolution or closest available sensor size, then scales to fit. JPEG compression applies to the submitted image."
                 else "Higher resolutions require compatible hardware. Settings apply at session start.", style = MaterialTheme.typography.bodySmall)
-            activeVibe?.let {
-                VibeOverride("Only visual changes", if (it.onlyChanged) "On" else "Off",
-                    if (onlyChanged) "On" else "Off", it.name)
             }
-            ToggleSetting("Only respond to visual changes", onlyChanged, !running) {
-                onlyChanged = it; prefs.edit().putBoolean("only_changed", it).apply()
-            }
-            IntegerSetting("Visual-change threshold (lower = more sensitive)", sceneThreshold, 5, 30, 1, !running) {
-                sceneThreshold = it; prefs.edit().putInt("scene_threshold", it).apply()
-            }
-            Text("12 is a balanced starting point. Lower values detect smaller changes but may react to camera noise.", style = MaterialTheme.typography.bodySmall)
-            IntegerSetting("Maximum time between analyses (seconds)", maxSceneSilence, 10, 120, 5, !running) {
-                maxSceneSilence = it; prefs.edit().putInt("max_scene_silence", it).apply()
-            }
-            Text("When visual-change detection is on, force another analysis after this time even if the scene is unchanged, as soon as the response queue allows.", style = MaterialTheme.typography.bodySmall)
-            Text("Experimental image-change detection; lighting and head motion can trigger it. Checks occur when a capture is permitted by the queue.", style = MaterialTheme.typography.bodySmall)
-            Text("Glasses power mode", style = MaterialTheme.typography.titleMedium)
+            SettingsCategory("Power management") {
+                Text("Glasses power mode", style = MaterialTheme.typography.titleMedium)
             if (phoneCameraMode) Text("The following power settings apply to the ESP32 glasses only, not the phone.", style = MaterialTheme.typography.bodySmall)
             ToggleSetting("Battery saver mode", batterySaver, !running) {
                 batterySaver = it; prefs.edit().putBoolean("battery_saver", it).apply()
@@ -1274,6 +1338,78 @@ fun AppScreen(
                     })
                 }
             }
+            }
+            SettingsCategory("OpenAI") {
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    keyStatus = ""
+                },
+                enabled = !running,
+                label = { Text("OpenAI API key") },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Button(
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    keyStatus = runCatching {
+                        keyStore.save(apiKey)
+                        if (apiKey.isBlank()) "API key removed"
+                        else "API key saved securely"
+                    }.getOrElse { "Could not save API key" }
+                }
+            ) { Text("Save API key") }
+
+            if (keyStatus.isNotBlank()) Text(keyStatus)
+
+            Text("Shared by Monologue, Capture Once and Vibe Code.")
+
+            TextButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://platform.openai.com/api-keys")
+                    ))
+                }
+            }) { Text("Get an OpenAI API key") }
+            }
+            if (activeVibe != null) SettingsCategory("Active experience") {
+                Text("Edit an active experience without leaving Settings. Stacked experiences are edited individually.", style = MaterialTheme.typography.bodySmall)
+                vibeStore.activeModes().forEach { mode ->
+                    androidx.compose.runtime.key(mode.id) {
+                        Text(mode.name, style = MaterialTheme.typography.titleMedium)
+                        fun save(updated: VibeExperience) {
+                            vibeStore.save(updated)
+                            activeVibe = vibeStore.active()
+                            if (updated.prompt != mode.prompt) activeVibe?.let { applyExperiencePrompt(it) }
+                        }
+                        OutlinedTextField(value = mode.name, onValueChange = { if (it.isNotBlank()) save(mode.copy(name = it.take(60))) },
+                            label = { Text("Experience name") }, enabled = !running, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = mode.prompt, onValueChange = { if (it.isNotBlank()) save(mode.copy(prompt = it.take(48000))) },
+                            label = { Text("Experience prompt") }, enabled = !running, modifier = Modifier.fillMaxWidth())
+                        IntegerSetting("Capture interval", mode.interval, 0, 60, 1, !running) { save(mode.copy(interval = it)) }
+                        IntegerSetting("Response length", mode.words, 10, 100, 1, !running) { save(mode.copy(words = it)) }
+                        ToggleSetting("Only visual changes", mode.onlyChanged, !running) { save(mode.copy(onlyChanged = it)) }
+                        ExperienceOverrideEditor(mode.overrides, voices, aiVoice, aiFallback, !running) { save(mode.copy(overrides = it)) }
+                        mode.controls.forEachIndexed { index, control ->
+                            fun setControl(value: Int) {
+                                val updated = mode.controls.toMutableList()
+                                updated[index] = control.copy(value = value)
+                                save(mode.copy(controls = updated))
+                            }
+                            if (control.type == "toggle") ToggleSetting(control.label, control.value == 1, !running) { setControl(if (it) 1 else 0) }
+                            else IntegerSetting(control.label, control.value, 0, 10, 1, !running) { setControl(it) }
+                            Text(control.effect, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             OutlinedButton(
                 onClick = { confirmReset = true },
                 enabled = !running,
@@ -1299,6 +1435,7 @@ fun AppScreen(
                 phoneRotation = 0; phoneMirror = false
                 cameraResolution = MonologueDefaults.CAMERA_RESOLUTION; cameraQuality = MonologueDefaults.CAMERA_QUALITY
                 phoneCameraMode = false
+                capabilities = CapabilitySettings()
                 prefs.edit().clear()
                     .putInt("battery_capacity", batteryCapacity)
                     .putBoolean("battery_saver", batterySaver)
@@ -1362,6 +1499,14 @@ fun AppScreen(
                 keyboardOptions = KeyboardOptions.Default
             )
 
+            SettingsChoice("Output mode", effectiveCapabilities.outputMode, outputModes, !running) {
+                updateCapabilities(effectiveCapabilities.copy(outputMode = it))
+            }
+            if (effectiveCapabilities.musicEnabled) {
+                val currentTrack by MonologueService.currentTrack
+                if (currentTrack.isNotBlank()) Text((if (effectiveCapabilities.musicSource == "recommendations") "Suggested track: " else "Soundtrack: ") + currentTrack, style = MaterialTheme.typography.bodyMedium)
+            }
+
             fun startSession(captureOnce: Boolean) {
                 if (running || (!phoneCameraMode && connectionBusy)) return
                 if (apiKey.isBlank()) {
@@ -1407,7 +1552,7 @@ fun AppScreen(
                     },
                     enabled = running,
                     modifier = Modifier.weight(1f),
-                    colors = whiteButtonColors(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB83B45), contentColor = Color.White),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
                 ) {
                     Text("Stop Monologue", textAlign = TextAlign.Center)
@@ -1438,6 +1583,12 @@ fun AppScreen(
                     .padding(top = 12.dp)
             )
 
+            val lastSources by MonologueService.lastSources
+            lastSources.forEach { source ->
+                TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) } }) {
+                    Text("Source: ${source.title}")
+                }
+            }
             Text(
                 text = if (lastResponse.isBlank()) {
                     "Last response: nothing yet"
