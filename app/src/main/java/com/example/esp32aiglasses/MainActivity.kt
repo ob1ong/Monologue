@@ -757,6 +757,7 @@ fun AppScreen(
                 OutlinedButton(enabled = !running, modifier = Modifier.weight(1f), onClick = {
                     val current = sessionConfig(activeVibe, false)
                     val overrides = effectiveCapabilities.json().apply {
+                        remove("soundtrackExperimentEnabled") // Device-level opt-in is not exportable.
                         put("speechSpeed", current.speechSpeed); put("speechPitch", current.speechPitch)
                         put("memoryCount", current.memoryCount); put("maxAhead", current.maxAhead)
                         put("sceneThreshold", current.sceneThreshold); put("maxSceneSilence", current.maxSceneSilenceSeconds)
@@ -1209,8 +1210,16 @@ Text("Voice engine", style = MaterialTheme.typography.titleMedium)
             SettingsCategory("Context & Awareness") {
                 ContextSettings(effectiveCapabilities, !running, ::updateCapabilities)
             }
-            SettingsCategory("Soundtrack") {
-                SoundtrackSettings(effectiveCapabilities, !running, ::updateCapabilities)
+            SettingsCategory("Experimental features") {
+                ToggleSetting("Enable Soundtrack mode", capabilities.soundtrackExperimentEnabled, !running) {
+                    updateCapabilities(effectiveCapabilities.copy(soundtrackExperimentEnabled = it))
+                }
+                Text("Off by default. When off, Monologue works normally and makes no soundtrack or Audius requests. Stop the session before changing this setting.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (capabilities.soundtrackExperimentEnabled) {
+                SettingsCategory("Soundtrack") {
+                    SoundtrackSettings(effectiveCapabilities, !running, ::updateCapabilities)
+                }
             }
             SettingsCategory("Camera") {
 
@@ -1499,8 +1508,10 @@ Text(if (phoneCameraMode) "Phone image orientation" else "Glasses image orientat
                 keyboardOptions = KeyboardOptions.Default
             )
 
-            SettingsChoice("Output mode", effectiveCapabilities.outputMode, outputModes, !running) {
-                updateCapabilities(effectiveCapabilities.copy(outputMode = it))
+            if (effectiveCapabilities.soundtrackExperimentEnabled) {
+                SettingsChoice("Output mode", effectiveCapabilities.outputMode, outputModes, !running) {
+                    updateCapabilities(effectiveCapabilities.copy(outputMode = it))
+                }
             }
             if (effectiveCapabilities.musicEnabled) {
                 val currentTrack by MonologueService.currentTrack

@@ -8,10 +8,25 @@ class CapabilitySettingsTest {
         val c = CapabilitySettings()
         assertTrue(c.speechEnabled)
         assertFalse(c.musicEnabled)
+        assertFalse(c.soundtrackExperimentEnabled)
         assertFalse(c.locationAwareness)
         assertFalse(c.webSearch)
-        assertEquals("catalogue", c.musicSource)
+        assertEquals("audius", c.musicSource)
         assertEquals("instrumentalOnly", c.vocalHandling)
+    }
+    @Test fun audiusStreamUsesOnlyValidatedTrackIds() {
+        assertTrue(AudiusLibrary.validId("D7KyD"))
+        assertFalse(AudiusLibrary.validId("../other"))
+        assertFalse(AudiusLibrary.validId("https://example.com/a"))
+        assertEquals("https://api.audius.co/v1/tracks/D7KyD/stream", AudiusLibrary.streamUrl("D7KyD"))
+        assertThrows(IllegalArgumentException::class.java) { AudiusLibrary.streamUrl("../other") }
+    }
+    @Test fun audiusBackoffHonorsRetryAfter() {
+        val now = 1_000_000L
+        assertEquals(now + 120_000L, AudiusLibrary.retryUntil("30", now))
+        assertEquals(now + 900_000L, AudiusLibrary.retryUntil("900", now))
+        assertEquals(now + 21_600_000L, AudiusLibrary.retryUntil(null, now))
+        assertFalse(AudiusLibrary.validKey("Bearer secret"))
     }
     @Test fun importedOverridesCannotExpandPrivacyPermissions() {
         val c = CapabilitySettings().withOverrides(VibeOverrides(
@@ -30,7 +45,7 @@ class CapabilitySettingsTest {
         assertFalse(c.webSearch)
     }
     @Test fun combinedModeKeepsSpeechAndMusic() {
-        val c = CapabilitySettings().withOverrides(VibeOverrides(
+        val c = CapabilitySettings(soundtrackExperimentEnabled = true).withOverrides(VibeOverrides(
             outputMode = "monologueAndSoundtrack", musicVolume = 45,
             duckingVolume = 10, minimumSongIntervalSeconds = 120
         ))
@@ -41,8 +56,29 @@ class CapabilitySettingsTest {
         assertEquals(120, c.minimumSongIntervalSeconds)
         assertEquals("instrumentalOnly", c.vocalHandling)
     }
+    @Test fun disabledExperimentCannotBeActivatedByVibeCode() {
+        for (mode in listOf("soundtrack", "monologueAndSoundtrack")) {
+            val c = CapabilitySettings().withOverrides(VibeOverrides(outputMode = mode, musicSource = "audius"))
+            assertFalse(c.soundtrackExperimentEnabled)
+            assertFalse(c.musicEnabled)
+            assertTrue(c.speechEnabled)
+        }
+    }
+    @Test fun disablingExperimentRetainsModeWithoutUsingMusic() {
+        val enabled = CapabilitySettings(soundtrackExperimentEnabled = true, outputMode = "soundtrack")
+        val disabled = enabled.copy(soundtrackExperimentEnabled = false)
+        assertTrue(enabled.musicEnabled)
+        assertFalse(disabled.musicEnabled)
+        assertTrue(disabled.speechEnabled)
+        assertEquals("soundtrack", disabled.outputMode)
+    }
+    @Test fun enablingExperimentAloneDoesNotStartMusic() {
+        val c = CapabilitySettings(soundtrackExperimentEnabled = true)
+        assertTrue(c.speechEnabled)
+        assertFalse(c.musicEnabled)
+    }
     @Test fun musicOnlyDoesNotSpeak() {
-        val c = CapabilitySettings().withOverrides(VibeOverrides(outputMode = "soundtrack"))
+        val c = CapabilitySettings(soundtrackExperimentEnabled = true).withOverrides(VibeOverrides(outputMode = "soundtrack"))
         assertTrue(c.musicEnabled)
         assertFalse(c.speechEnabled)
     }

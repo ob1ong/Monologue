@@ -18,17 +18,6 @@ internal data class LocalTrack(val uri: String, val title: String, val instrumen
     val displayTitle get() = if (artist.isBlank()) title else "$title — $artist"
 }
 
-// Only bundled, rights-cleared original assets are accepted. No remote stream URLs.
-internal fun bundledCatalogue(context: Context): List<LocalTrack> = runCatching {
-    val a = JSONArray(context.assets.open("music/catalogue.json").bufferedReader().use { it.readText() })
-    List(a.length()) { i -> a.getJSONObject(i).let { j ->
-        val file = j.getString("file")
-        require(file.matches(Regex("[a-z0-9_]+[.]mp3")))
-        LocalTrack("asset:music/$file", j.getString("title"), j.optBoolean("instrumental", true),
-            j.optString("artist"), j.getString("credit"), j.optString("genre"))
-    } }.filter { t -> runCatching { context.assets.openFd(t.uri.removePrefix("asset:")).use { true } }.getOrDefault(false) }
-}.getOrDefault(emptyList())
-
 internal class LocalMusicLibrary(private val context: Context) {
     private val prefs = context.getSharedPreferences("monologue_local_music", Context.MODE_PRIVATE)
     fun tracks(): List<LocalTrack> = runCatching {
@@ -58,7 +47,7 @@ internal class LocalMusicLibrary(private val context: Context) {
     }
 }
 
-// Selects only from files explicitly authorised on the device. Never downloads or sends audio to the AI.
+// Plays user-authorised local files or verified Audius references. No persistent audio cache.
 internal class SoundtrackPlayer(private val context: Context, private val config: CapabilitySettings) {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
@@ -91,7 +80,8 @@ internal class SoundtrackPlayer(private val context: Context, private val config
         private set
     val isPlaying: Boolean get() = player != null
     fun candidates(): List<LocalTrack> {
-        val tracks = (if (config.musicSource == "catalogue") bundledCatalogue(context) else LocalMusicLibrary(context).tracks()).filter {
+        if (!config.musicEnabled) return emptyList()
+        val tracks = (if (config.musicSource == "audius") AudiusLibrary(context).tracks() else LocalMusicLibrary(context).tracks()).filter {
             !config.speechEnabled || config.vocalHandling != "instrumentalOnly" || it.instrumental
         }
         val fresh = tracks.filter { it.uri != current?.uri && (!config.avoidSongRepeats || it.uri !in recent) }
@@ -99,7 +89,10 @@ internal class SoundtrackPlayer(private val context: Context, private val config
     }
     fun shouldSelect(sceneChanged: Boolean): Boolean {
         if (!config.musicEnabled || speaking) return false
-        if (lastAttempt >= 0 && SystemClock.elapsedRealtime() - lastAttempt < 30_000L) return false
+        if (config.musicSource == "audius" && AudiusLibrary(context).blockReason() != null) return false
+        // Reduce metadata/AI retries after errors or an empty Audius library.
+        val retryInterval = if (config.musicSource == "audius") 120_000L else 30_000L
+        if (lastAttempt >= 0 && SystemClock.elapsedRealtime() - lastAttempt < retryInterval) return false
         if (lastSelection < 0) return true
         if (SystemClock.elapsedRealtime() - lastSelection < config.minimumSongIntervalSeconds * 1000L &&
             (config.musicSource == "recommendations" || isPlaying)) return false
@@ -107,9 +100,9 @@ internal class SoundtrackPlayer(private val context: Context, private val config
         return sceneChanged || (config.musicSource != "recommendations" && !isPlaying)
     }
     fun markAttempt() { lastAttempt = SystemClock.elapsedRealtime() }
-    fun recommend(text: String) { selection = text.take(250); lastSelection = SystemClock.elapsedRealtime() }
-    fun play(track: LocalTrack, once: Boolean = false) {
-        if (speaking) return
+    fun recommend(text: String) { if (!config.musicEnabled) return; selection = text.take(250); lastSelection = SystemClock.elapsedRealtime() }
+    fun play(track: LocalTrack, once: Boolean = false, approvedStreamUrl: String? = null) {
+        if (!config.musicEnabled || speaking) return
         selection = track.displayTitle
         lastSelection = SystemClock.elapsedRealtime()
         if (once) return // Capture Once records a selection without leaving ongoing playback.
@@ -128,10 +121,8 @@ internal class SoundtrackPlayer(private val context: Context, private val config
         player = mp
         try {
             mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            if (track.uri.startsWith("asset:")) {
-                context.assets.openFd(track.uri.removePrefix("asset:")).use {
-                    mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
-                }
+            if (track.uri.startsWith("audius:")) {
+                mp.setDataSource(requireNotNull(approvedStreamUrl))
             } else mp.setDataSource(context, Uri.parse(track.uri))
             mp.setOnPreparedListener {
                 if (player !== mp) return@setOnPreparedListener
@@ -140,9 +131,9 @@ internal class SoundtrackPlayer(private val context: Context, private val config
                 else if (!suspendedForFocus) { applyVolume(); mp.start() }
             }
             mp.setOnCompletionListener { if (player === mp) releasePlayer() }
-            mp.setOnErrorListener { _, _, _ -> if (player === mp) { releasePlayer(); selection = "Local track unavailable" }; true }
+            mp.setOnErrorListener { _, _, _ -> if (player === mp) { releasePlayer(); selection = "Track unavailable" }; true }
             mp.prepareAsync()
-        } catch (_: Exception) { releasePlayer(); selection = "Local track unavailable" }
+        } catch (_: Exception) { releasePlayer(); selection = "Track unavailable" }
     }
     fun speech(active: Boolean) {
         if (speaking == active) return

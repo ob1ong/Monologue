@@ -11,6 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun SettingsCategory(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -79,10 +84,10 @@ internal fun ContextSettings(value: CapabilitySettings, enabled: Boolean, onChan
 
 @Composable
 internal fun SoundtrackSettings(value: CapabilitySettings, enabled: Boolean, onChange: (CapabilitySettings) -> Unit) {
+    if (!value.soundtrackExperimentEnabled) return
     val context = LocalContext.current
     val library = remember(context) { LocalMusicLibrary(context) }
     var tracks by remember { mutableStateOf(library.tracks()) }
-    val catalogue = remember(context) { bundledCatalogue(context) }
     val instrumentalPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         library.add(it, true); tracks = library.tracks()
     }
@@ -92,10 +97,7 @@ internal fun SoundtrackSettings(value: CapabilitySettings, enabled: Boolean, onC
     SettingsChoice("Output mode", value.outputMode, outputModes, enabled) { onChange(value.copy(outputMode = it)) }
     SettingsChoice("Music source", value.musicSource, musicSources, enabled) { onChange(value.copy(musicSource = it)) }
     when (value.musicSource) {
-        "catalogue" -> {
-            Text("${catalogue.size} included original instrumental tracks. No additional music subscription.", style = MaterialTheme.typography.bodySmall)
-            catalogue.forEach { Text("${it.displayTitle} · ${it.credit}", style = MaterialTheme.typography.bodySmall) }
-        }
+        "audius" -> AudiusSettings(enabled)
         "local" -> {
             Text("${tracks.size} authorised local files · ${tracks.count { it.instrumental }} marked instrumental", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { instrumentalPicker.launch(arrayOf("audio/*")) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Add instrumental files") }
@@ -127,5 +129,85 @@ internal fun SoundtrackSettings(value: CapabilitySettings, enabled: Boolean, onC
         Text("Avoid recently played songs", Modifier.weight(1f))
         Switch(checked = value.avoidSongRepeats, enabled = enabled, onCheckedChange = { onChange(value.copy(avoidSongRepeats = it)) })
     }
-    Text("Capture Once records one track choice without starting persistent playback.", style = MaterialTheme.typography.bodySmall)
+    Text("Capture Once records one track choice without starting persistent playback. Audius selection attempts are at least two minutes apart.", style = MaterialTheme.typography.bodySmall)
+}
+
+
+@Composable
+private fun AudiusSettings(enabled: Boolean) {
+    val context = LocalContext.current
+    val library = remember(context) { AudiusLibrary(context) }
+    val scope = rememberCoroutineScope()
+    var tracks by remember { mutableStateOf(library.tracks()) }
+    var keyInput by remember { mutableStateOf(library.apiKey) }
+    var savedKey by remember { mutableStateOf(library.apiKey) }
+    var input by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<AudiusLibrary.TrackInfo?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var instrumental by remember { mutableStateOf(false) }
+    var rights by remember { mutableStateOf("") }
+    Text("Use your own free Audius public API key. Do not enter a bearer token or API secret.", style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(value = keyInput, onValueChange = { keyInput = it.take(128) },
+        enabled = enabled && !loading, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        label = { Text("Audius public API key") }, modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = {
+        try {
+            library.saveApiKey(keyInput)
+            savedKey = library.apiKey; preview = null
+            status = if (savedKey.isBlank()) "API key removed." else "API key saved."
+        } catch (_: Exception) { status = "Invalid public API key format." }
+    }, enabled = enabled && !loading && keyInput.trim() != savedKey, modifier = Modifier.fillMaxWidth()) { Text("Save API key") }
+    library.blockReason()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    Text("Get a free key at api.audius.co/plans. The key stays on this device and is not included in Vibe Codes.", style = MaterialTheme.typography.bodySmall)
+    Text("Streams over Wi-Fi or mobile data. No music is included or downloaded for offline use.", style = MaterialTheme.typography.bodySmall)
+    Text("${tracks.size} approved tracks · ${tracks.count { it.instrumental }} instrumental", style = MaterialTheme.typography.bodySmall)
+    Text("Add your own recordings or tracks you've verified are public domain / CC0, including the composition. Free listening alone is not permission.", style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(value = input, onValueChange = { input = it.take(500); preview = null; status = "" },
+        enabled = enabled && !loading, label = { Text("Audius track link or ID") }, singleLine = true,
+        modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = {
+        val link = input
+        loading = true; preview = null; rights = ""; instrumental = false; status = ""
+        scope.launch {
+            try {
+                preview = withContext(Dispatchers.IO) { library.lookup(link) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AudiusLibrary.RequestPaused) {
+                status = e.message.orEmpty()
+            } catch (_: Exception) {
+                status = "Could not load a publicly streamable track. Check the link and connection."
+            } finally { loading = false }
+        }
+    }, enabled = enabled && !loading && input.isNotBlank() && keyInput.trim() == savedKey && library.blockReason() == null, modifier = Modifier.fillMaxWidth()) {
+        Text(if (loading) "Checking track..." else "Check track")
+    }
+    preview?.let { track ->
+        Text("${track.title} — ${track.artist}", style = MaterialTheme.typography.titleSmall)
+        Text("Audius license label: ${track.license.ifBlank { "Not specified" }}. Verify separately.", style = MaterialTheme.typography.bodySmall)
+        SettingsChoice("Rights confirmation", rights, listOf("" to "Choose after verifying",
+            "Own recording and composition" to "I own the recording and composition",
+            "Verified public domain / CC0" to "Both recording and composition are public domain / CC0"), enabled) { rights = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("No lyrics / instrumental", Modifier.weight(1f))
+            Switch(checked = instrumental, onCheckedChange = { instrumental = it }, enabled = enabled)
+        }
+        Button(onClick = {
+            try {
+                library.add(track, instrumental, rights)
+                tracks = library.tracks(); preview = null; input = ""; status = "Track added."
+            } catch (_: Exception) { status = "Could not add track (library limit: 200)." }
+        }, enabled = enabled && rights.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Add to approved library") }
+    }
+    if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+    tracks.forEach { track ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(track.displayTitle)
+                Text(if (track.instrumental) "Instrumental" else "Other music", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { library.remove(track.uri); tracks = library.tracks() }, enabled = enabled) { Text("Remove") }
+        }
+    }
 }

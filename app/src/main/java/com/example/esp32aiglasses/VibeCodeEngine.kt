@@ -133,7 +133,7 @@ internal data class VibeOverrides(
                 locationAwareness = j.opt("locationAwareness") as? Boolean,
                 locationPrecision = (j.opt("locationPrecision") as? String)?.takeIf { value -> locationPrecisions.any { it.first == value } },
                 webSearch = j.opt("webSearch") as? Boolean,
-                musicSource = (j.opt("musicSource") as? String)?.takeIf { value -> musicSources.any { it.first == value } },
+                musicSource = (j.opt("musicSource") as? String)?.let { if (it == "catalogue") "audius" else it }?.takeIf { value -> musicSources.any { it.first == value } },
                 soundtrackStyle = (j.opt("soundtrackStyle") as? String)?.takeIf { value -> soundtrackStyles.any { it.first == value } },
                 preferredGenres = (j.opt("preferredGenres") as? String)?.take(250),
                 vocalHandling = (j.opt("vocalHandling") as? String)?.takeIf { value -> vocalModes.any { it.first == value } },
@@ -557,7 +557,7 @@ internal class VibeCodeEngine {
             locationAwareness: boolean
             locationPrecision: approximate, precise
             webSearch: boolean
-            musicSource: catalogue, local, recommendations
+            musicSource: audius, local, recommendations
             soundtrackStyle: cinematic, cultural, personal, discovery
             preferredGenres: string up to 250 characters
             vocalHandling: instrumentalOnly, pauseDuringSpeech, allowVocals
@@ -1503,7 +1503,7 @@ internal fun ExperienceOverrideEditor(
                 expanded = false; onChange(options.copy(webSearch = true))
             })
             if (options.musicSource == null) DropdownMenuItem(text = { Text("Music source") }, onClick = {
-                expanded = false; onChange(options.copy(musicSource = "catalogue"))
+                expanded = false; onChange(options.copy(musicSource = "audius"))
             })
             if (options.soundtrackStyle == null) DropdownMenuItem(text = { Text("Soundtrack style") }, onClick = {
                 expanded = false; onChange(options.copy(soundtrackStyle = "cinematic"))

@@ -32,6 +32,13 @@ internal suspend fun runCommentaryLoop(
     location.start()
     try {
         while (currentCoroutineContext().isActive) {
+            val musicBlocked = if (options.musicEnabled && options.musicSource == "audius") AudiusLibrary(context).blockReason() else null
+            if (musicBlocked != null && !options.speechEnabled) {
+                onStatus(musicBlocked)
+                if (c.captureOnce) break
+                delay(30_000L)
+                continue
+            }
             if (options.speechEnabled) {
                 onStatus("Waiting for speech backlog...")
                 ttsSpeaker.waitForSlot(c.maxAhead)
@@ -46,9 +53,9 @@ internal suspend fun runCommentaryLoop(
                 val changed = signature?.let { sceneHasChanged(previousScene, it, c.sceneThreshold) } ?: true
                 val elapsed = SystemClock.elapsedRealtime() - lastAnalysisAt
                 val shouldSpeak = options.speechEnabled && (c.captureOnce || shouldAnalyzeScene(c.onlyChanged, changed, elapsed, c.maxSceneSilenceSeconds))
-                val shouldSelect = soundtrack.shouldSelect(changed)
+                val shouldSelect = options.musicEnabled && musicBlocked == null && soundtrack.shouldSelect(changed)
                 if (!shouldSpeak && !shouldSelect) {
-                    onStatus("Waiting for scene change or soundtrack refresh")
+                    onStatus(if (options.musicEnabled) "Waiting for scene change or soundtrack refresh" else "Waiting for scene change")
                     delay(c.captureInterval.coerceAtLeast(if (options.speechEnabled) 1 else 5) * 1000L)
                     continue
                 }
@@ -58,7 +65,7 @@ internal suspend fun runCommentaryLoop(
                     soundtrack.markAttempt()
                     val candidates = soundtrack.candidates()
                     if (options.musicSource != "recommendations" && candidates.isEmpty()) {
-                        onStatus("No eligible tracks. Choose a music source in Settings.")
+                        onStatus("No eligible tracks. Add verified music in Settings.")
                     } else {
                         try {
                             onStatus("Selecting soundtrack...")
@@ -69,8 +76,16 @@ internal suspend fun runCommentaryLoop(
                             if (options.musicSource != "recommendations") {
                                 val index = result.toIntOrNull()?.minus(1)
                                 if (index != null && index in candidates.indices) {
-                                    soundtrack.play(candidates[index], c.captureOnce)
-                                    selected = soundtrack.selection
+                                    val track = candidates[index]
+                                    val remote = options.musicSource == "audius" && !c.captureOnce
+                                    val stream = if (remote) withContext(Dispatchers.IO) {
+                                        AudiusLibrary(context).approvedStream(track)
+                                    } else null
+                                    currentCoroutineContext().ensureActive()
+                                    if (!remote || stream != null) {
+                                        soundtrack.play(track, c.captureOnce, stream)
+                                        selected = soundtrack.selection
+                                    } else onStatus("Audius track no longer available or changed")
                                 }
                             } else if (result.isNotBlank()) {
                                 soundtrack.recommend(result)
@@ -80,7 +95,7 @@ internal suspend fun runCommentaryLoop(
                                 recentSongs.addLast(selected)
                                 while (recentSongs.size > 12) recentSongs.removeFirst()
                             }
-                        } catch (e: CancellationException) { throw e } catch (_: Exception) { onStatus("Soundtrack unavailable; continuing") }
+                        } catch (e: CancellationException) { throw e } catch (e: AudiusLibrary.RequestPaused) { onStatus(e.message.orEmpty()) } catch (_: Exception) { onStatus("Soundtrack unavailable; continuing") }
                     }
                 }
 

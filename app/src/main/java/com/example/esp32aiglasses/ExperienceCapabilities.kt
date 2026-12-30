@@ -15,7 +15,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 internal val outputModes = listOf("monologue" to "Monologue", "soundtrack" to "Soundtrack", "monologueAndSoundtrack" to "Monologue + Soundtrack")
-internal val musicSources = listOf("catalogue" to "Monologue Music (included)", "local" to "Local music library", "recommendations" to "Song recommendations")
+internal val musicSources = listOf("audius" to "Audius (streaming)", "local" to "Local music library", "recommendations" to "Song recommendations")
 internal val soundtrackStyles = listOf("cinematic" to "Cinematic", "cultural" to "Cultural", "personal" to "Personal", "discovery" to "Discovery")
 internal val vocalModes = listOf("instrumentalOnly" to "Instrumental only", "pauseDuringSpeech" to "Pause music during speech", "allowVocals" to "Allow vocals")
 internal val locationPrecisions = listOf("approximate" to "Approximate", "precise" to "Precise")
@@ -25,7 +25,7 @@ internal data class CapabilitySettings(
     val locationAwareness: Boolean = false,
     val locationPrecision: String = "approximate",
     val webSearch: Boolean = false,
-    val musicSource: String = "catalogue",
+    val musicSource: String = "audius",
     val soundtrackStyle: String = "cinematic",
     val preferredGenres: String = "",
     val vocalHandling: String = "instrumentalOnly",
@@ -33,10 +33,11 @@ internal data class CapabilitySettings(
     val duckingVolume: Int = 20,
     val minimumSongIntervalSeconds: Int = 180,
     val finishCurrentTrack: Boolean = true,
-    val avoidSongRepeats: Boolean = true
+    val avoidSongRepeats: Boolean = true,
+    val soundtrackExperimentEnabled: Boolean = false
 ) {
-    val speechEnabled get() = outputMode != "soundtrack"
-    val musicEnabled get() = outputMode != "monologue"
+    val speechEnabled get() = !soundtrackExperimentEnabled || outputMode != "soundtrack"
+    val musicEnabled get() = soundtrackExperimentEnabled && outputMode != "monologue"
     fun json() = JSONObject().apply {
         put("outputMode", outputMode); put("locationAwareness", locationAwareness)
         put("locationPrecision", locationPrecision); put("webSearch", webSearch)
@@ -45,11 +46,12 @@ internal data class CapabilitySettings(
         put("musicVolume", musicVolume); put("duckingVolume", duckingVolume)
         put("minimumSongIntervalSeconds", minimumSongIntervalSeconds)
         put("finishCurrentTrack", finishCurrentTrack); put("avoidSongRepeats", avoidSongRepeats)
+        put("soundtrackExperimentEnabled", soundtrackExperimentEnabled)
     }
     fun save(prefs: SharedPreferences) {
         prefs.edit().putString("capabilities", json().toString()).apply()
     }
-    // A code can narrow access, but cannot enable location or web transmission on its own.
+    // A code cannot enable location, web transmission or the soundtrack experiment on its own.
     fun withOverrides(o: VibeOverrides?): CapabilitySettings {
         if (o == null) return this
         return copy(
@@ -74,7 +76,8 @@ internal data class CapabilitySettings(
         }.getOrDefault(CapabilitySettings())
         fun fromJson(j: JSONObject): CapabilitySettings {
             val o = VibeOverrides.parse(j)
-            return CapabilitySettings(locationAwareness = o.locationAwareness ?: false,
+            return CapabilitySettings(soundtrackExperimentEnabled = j.optBoolean("soundtrackExperimentEnabled", false),
+                locationAwareness = o.locationAwareness ?: false,
                 locationPrecision = o.locationPrecision ?: "approximate",
                 webSearch = o.webSearch ?: false).withOverrides(o)
         }
